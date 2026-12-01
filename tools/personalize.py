@@ -79,6 +79,18 @@ def trainable_forward(model, feats):
     return x
 
 
+def augment(feats, max_frac=0.1, n_masks=2):
+    """Blank out a few short stretches of time so the model cannot memorise clips."""
+    x = feats[0] if isinstance(feats, tuple) else feats
+    x = x.clone()
+    T = x.size(1)
+    for _ in range(n_masks):
+        w = random.randint(0, max(1, int(T * max_frac)))
+        s = random.randint(0, max(0, T - w))
+        x[:, s:s + w] = x.mean()
+    return (x,) + tuple(feats[1:]) if isinstance(feats, tuple) else x
+
+
 # ----------------------------------------------------------------------------
 def cmd_prepare(a):
     pipe = load_pipeline()
@@ -107,7 +119,7 @@ def cmd_prepare(a):
                 print(f"skip {cid}: {e}")
                 continue
             feats = frozen_features(model, video)
-            torch.save({"text": text, "video": video, "feats": feats}, out)
+            torch.save({"text": text, "video": video, "feats": feats, "blocks": N_TRAINABLE_BLOCKS}, out)
             print(f"prepared {cid} ({video.shape[0]} frames)", flush=True)
 
 
@@ -124,22 +136,28 @@ def loss_fn(model, feats, ys, ctc_weight):
     return ctc_weight * loss_ctc + (1 - ctc_weight) * loss_att
 
 
-def load_items(cache_dir, ids_file, encode):
+def load_items(cache_dir, ids_file, encode, model=None):
     items = []
     for cid in open(ids_file).read().split():
         p = os.path.join(cache_dir, cid + ".pt")
         if os.path.exists(p):
             d = torch.load(p, weights_only=False)
-            items.append((cid, d["feats"], encode(d["text"]), d["text"], d["video"]))
+            feats = d["feats"]
+            if d.get("blocks", 3) != N_TRAINABLE_BLOCKS:  # cached at another cut point
+                model.eval()
+                feats = frozen_features(model, d["video"])
+            items.append((cid, feats, encode(d["text"]), d["text"], d["video"]))
     return items
 
 
 def cmd_train(a):
+    global N_TRAINABLE_BLOCKS
+    N_TRAINABLE_BLOCKS = a.blocks
     pipe = load_pipeline()
     model = pipe.model.model
     encode = tokenizer(a.spm)
-    train = load_items(a.cache_dir, a.train_ids, encode)
-    val = load_items(a.cache_dir, a.val_ids, encode)
+    train = load_items(a.cache_dir, a.train_ids, encode, model)
+    val = load_items(a.cache_dir, a.val_ids, encode, model)
     print(f"train clips: {len(train)}  val clips: {len(val)}")
 
     for p in model.parameters():
@@ -168,7 +186,7 @@ def cmd_train(a):
         random.shuffle(train)
         t, tot = time.time(), 0.0
         for _, f, y, _, _ in train:
-            loss = loss_fn(model, f, y, a.ctc_weight)
+            loss = loss_fn(model, augment(f) if a.augment else f, y, a.ctc_weight)
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 5.0)
@@ -241,6 +259,8 @@ def main():
         p.add_argument("--epochs", type=int, default=15); p.add_argument("--lr", type=float, default=5e-5)
         p.add_argument("--ctc-weight", type=float, default=0.1); p.add_argument("--patience", type=int, default=3)
         p.add_argument("--spm", default="benchmarks/spm/unigram5000.model", help="tokenizer (downloaded by download_models.py)")
+        p.add_argument("--blocks", type=int, default=3, help="how many of the last encoder blocks to tune")
+        p.add_argument("--augment", action="store_true", help="randomly blank short stretches during training")
     p = sub.add_parser("evaluate"); p.add_argument("cache_dir"); p.add_argument("ids"); p.add_argument("--weights")
     a = ap.parse_args()
     {"prepare": cmd_prepare, "train": cmd_train, "auto": cmd_auto, "evaluate": cmd_evaluate}[a.cmd](a)
