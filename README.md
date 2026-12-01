@@ -11,7 +11,7 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
 1. Download this repository as a ZIP from GitHub (green **Code** button, then
    **Download ZIP**) and unzip it, for example to `C:\Users\<you>\lipread`.
 2. Double-click **`INSTALL.bat`**. Click **Yes** if Windows asks for permission.
-   It downloads about 5 GB, so it takes 20-40 minutes.
+   It downloads about 3 GB, so it takes 15-30 minutes.
 3. When it says **Done**, double-click **Start Lipread** on your Desktop.
 
 ## Use
@@ -23,13 +23,15 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
 4. A second or two later the text is typed at your cursor.
 5. To quit: click the camera window and press **Q**.
 
-The black window shows `RAW` (what the lip reader saw) and `TYPED` (after the
-cleanup AI). Options, added after `lipread_app.py` (or after `START.bat`):
+The black window shows `RAW` (what the lip reader saw) and `TYPED` (what was
+typed). Options, added after `lipread_app.py` (or after `START.bat`):
 
 | Option | What it does |
 |---|---|
 | `--hotkey "<alt>"` | use another hotkey |
-| `--no-cleanup` | type the raw lip-reading text, skip the cleanup AI |
+| `--fast` | about 2.7x quicker, slightly less accurate |
+| `--cleanup` | let an AI (Ollama, installed separately) fix the text - off by default, it did not help in tests |
+| `--user Anna` | use Anna's profile (her setup recordings and tuned model) |
 | `--enhance` | contrast boost for dim rooms |
 | `--camera 1` | use your second camera |
 | `--file clip.mp4` | read a video file and print the text |
@@ -123,7 +125,7 @@ Personal tuning, tested on sentences that were **not** in the tuning data:
 | Records at 213x160 pixels with heavy JPEG compression | records at full camera resolution |
 | Records 16 fps, model expects 25 fps (speech looks 1.5x faster) | every clip is re-timed to exactly 25 fps |
 | No help with lighting or camera position | live check: dark, too far, turned away |
-| Types nothing if Ollama is not running | falls back to the raw text |
+| Needs Ollama + a 2.5 GB AI model for text cleanup | cleanup is optional; it did not improve accuracy in tests |
 | Alt opens the menu bar in many Windows programs | default hotkey is F9 |
 
 ## Licenses

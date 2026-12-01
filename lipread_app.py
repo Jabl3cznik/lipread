@@ -10,8 +10,9 @@ with these changes:
   * re-times every recording to exactly 25 frames per second, the rate the
     model was trained on (Chaplin recorded 16 fps and fed it in as if it were 25)
   * shows a live lighting / distance / angle check before you record
-  * works without Ollama: if the cleanup AI is not running, the raw
-    lip-reading result is typed instead of nothing
+  * the AI text cleanup (Ollama) is optional and off by default: in tests on
+    100 sentences it changed accuracy by only 0.2 points and sometimes deleted
+    correct words; split compound words ("some one") are joined by a rule instead
   * default hotkey is F9, because pressing Alt alone opens the menu bar in
     many Windows programs (e.g. Notepad) and the typed text then goes to the menu
 """
@@ -275,7 +276,7 @@ class App:
         load_personal(self.vsr, args.weights or (personal if os.path.exists(personal) else None))
         set_fast(self.vsr, args.fast)
         self.message, self.message_until = "", 0
-        self.cleanup = Cleanup(None if args.no_cleanup else args.cleanup_model)
+        self.cleanup = Cleanup(args.cleanup_model if args.cleanup else None)
         # recording mode: collect training clips for tools/personalize.py
         self.sentences = []
         if args.record:
@@ -442,8 +443,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--hotkey", default="<f9>", help="pynput hotkey, e.g. <f9>, <alt>, <ctrl>+<alt>+l")
     ap.add_argument("--camera", type=int, default=0, help="camera number if you have more than one")
-    ap.add_argument("--cleanup-model", default="qwen3:4b", help="Ollama model used to fix the text")
-    ap.add_argument("--no-cleanup", action="store_true", help="type the raw lip-reading text")
+    ap.add_argument("--cleanup", action="store_true",
+                    help="let an Ollama AI model fix the text (off by default: in tests it did not improve accuracy)")
+    ap.add_argument("--cleanup-model", default="qwen3:4b", help="Ollama model used by --cleanup")
     ap.add_argument("--enhance", action="store_true", help="contrast boost for dim rooms")
     ap.add_argument("--fast", action="store_true", help="about 2.7x quicker, slightly less accurate")
     ap.add_argument("--user", default="default", help="whose profile to use (each person records their own setup)")
