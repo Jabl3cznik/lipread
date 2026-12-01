@@ -1,0 +1,33 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Node
+node_modules/
+dist/
+build/
+
+# Data / models (keep large files out of git)
+data/
+*.mp4
+*.avi
+*.pt
+*.pth
+*.ckpt
+*.onnx
+
+# Claude Code local settings
+.claude/settings.local.json
