@@ -117,6 +117,27 @@ Personal tuning, tested on sentences that were **not** in the tuning data:
 | A (clean-shaven) | 27.6% | **18.7%** | 114 |
 | B (beard, hat, dimmer light) | 52.1% | **38.6%** | 51 |
 
+Larger test (all 238 webcam clips) - decoding settings:
+
+| Setting | WER | Time per clip (4 CPU cores) |
+|---|---|---|
+| Default (language model 0.3, CTC 0.1, beam 40) | **32.6%** | 5.6 s |
+| Language model off | 37.0% | |
+| Language model stronger (0.5) | 35.8% | |
+| CTC weight 0.3 | 33.5% | |
+| Smaller beam (10) = `--fast` | 34.7% | **2.1 s** |
+
+Official LRS3 benchmark, first 200 test clips: 24.7% (published: 19.1% on all
+1,321 clips; this copy of the dataset crops the mouth slightly differently).
+
+Things that did **not** help (so they are off by default):
+
+| Tried | Result |
+|---|---|
+| AI text cleanup, Qwen3-4B (Ollama's default), app prompt, 100 sentences | 32.9% -> 32.7%, 3 better / 3 worse |
+| Same with a stricter prompt | 32.9% -> 32.7%, 2 better / 2 worse |
+| Tuning with random time-masking (`--augment`) | A: 27.6% (no gain), B: 46.4% (vs 38.6% without) |
+
 ## Changes compared to Chaplin
 
 | Problem in Chaplin | Fix here |
