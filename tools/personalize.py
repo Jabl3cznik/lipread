@@ -206,17 +206,44 @@ def cmd_evaluate(a):
     print(f"WER: {tot_e/max(tot_w,1):.1%} ({tot_e}/{tot_w})")
 
 
+def cmd_auto(a):
+    """prepare + split + train in one step (what most people want)."""
+    a.manifest = os.path.abspath(a.manifest)
+    a.out = os.path.abspath(a.out)
+    a.cache_dir = os.path.join(os.path.dirname(a.out), "cache")
+    cmd_prepare(a)
+    ids = [l.split("\t")[0] for l in open(a.manifest, encoding="utf-8") if l.strip()]
+    ids = [i for i in ids if os.path.exists(os.path.join(a.cache_dir, i + ".pt"))]
+    # check set: about 15% of the sentence clips (word clips are too short to judge by)
+    texts = {l.split("\t")[0]: l.rstrip("\n").split("\t")[2] for l in open(a.manifest, encoding="utf-8") if l.strip()}
+    sentences = [i for i in ids if len(texts[i].split()) >= 3]
+    random.Random(0).shuffle(sentences)
+    val = sentences[:max(3, len(sentences) * 15 // 100)]
+    train = [i for i in ids if i not in val]
+    if len(train) < 20:
+        sys.exit(f"Only {len(train)} usable clips - record more before tuning.")
+    folder = os.path.dirname(a.out)
+    a.train_ids, a.val_ids = os.path.join(folder, "train_ids.txt"), os.path.join(folder, "val_ids.txt")
+    open(a.train_ids, "w").write("\n".join(train) + "\n")
+    open(a.val_ids, "w").write("\n".join(val) + "\n")
+    cmd_train(a)
+    print(f"\nDone. The app will use {a.out} automatically for this user.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare"); p.add_argument("manifest"); p.add_argument("cache_dir")
-    p = sub.add_parser("train"); p.add_argument("cache_dir"); p.add_argument("train_ids"); p.add_argument("val_ids"); p.add_argument("out")
-    p.add_argument("--epochs", type=int, default=15); p.add_argument("--lr", type=float, default=5e-5)
-    p.add_argument("--ctc-weight", type=float, default=0.1); p.add_argument("--patience", type=int, default=3)
-    p.add_argument("--spm", default="benchmarks/spm/unigram5000.model", help="tokenizer (downloaded by download_models.py)")
+    tr = sub.add_parser("train"); tr.add_argument("cache_dir"); tr.add_argument("train_ids"); tr.add_argument("val_ids"); tr.add_argument("out")
+    au = sub.add_parser("auto", help="prepare, split and train from one manifest")
+    au.add_argument("manifest"); au.add_argument("out")
+    for p in (tr, au):
+        p.add_argument("--epochs", type=int, default=15); p.add_argument("--lr", type=float, default=5e-5)
+        p.add_argument("--ctc-weight", type=float, default=0.1); p.add_argument("--patience", type=int, default=3)
+        p.add_argument("--spm", default="benchmarks/spm/unigram5000.model", help="tokenizer (downloaded by download_models.py)")
     p = sub.add_parser("evaluate"); p.add_argument("cache_dir"); p.add_argument("ids"); p.add_argument("--weights")
     a = ap.parse_args()
-    {"prepare": cmd_prepare, "train": cmd_train, "evaluate": cmd_evaluate}[a.cmd](a)
+    {"prepare": cmd_prepare, "train": cmd_train, "auto": cmd_auto, "evaluate": cmd_evaluate}[a.cmd](a)
 
 
 if __name__ == "__main__":

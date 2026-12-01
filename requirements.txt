@@ -10,6 +10,7 @@ mediapipe==0.10.14
 opencv-python==4.11.0.86
 scipy
 scikit-image
+pillow
 six
 sentencepiece
 pynput
