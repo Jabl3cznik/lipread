@@ -14,6 +14,10 @@ FILES = [
     ("lm_en_subword", "model.json", "benchmarks/LRS3/language_models/lm_en_subword", None),
     ("lm_en_subword", "model.pth", "benchmarks/LRS3/language_models/lm_en_subword",
      "c75aa39020dec98f432c8689b145d3f4cc407d4daa90a0c64202386c34f83c18"),
+    # tokenizer, only needed for tools/personalize.py (Apache 2.0, from mpc001/auto_avsr)
+    ("https://raw.githubusercontent.com/mpc001/auto_avsr/182b62837773ab01052d4ac21ef1d2203ea7d267/spm/unigram",
+     "unigram5000.model", "benchmarks/spm",
+     "2c1d648ccf5fdce6612ecbea2ffbd1cab5aabc90458781186175c3911c4bdb1e"),
 ]
 
 
@@ -57,7 +61,8 @@ def main():
             print(f"OK (already there): {dest}")
             continue
         print(f"Downloading {dest} ...")
-        download(f"{BASE}/{repo}/resolve/main/{name}", dest)
+        base = repo if repo.startswith("https://") else f"{BASE}/{repo}/resolve/main"
+        download(f"{base}/{name}", dest)
         if want and sha256(dest) != want:
             os.remove(dest)
             sys.exit(f"{dest} was damaged while downloading. Run this script again.")
