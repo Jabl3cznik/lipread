@@ -195,12 +195,30 @@ def enhance(gray):
 # ----------------------------------------------------------------------------
 # Text cleanup
 # ----------------------------------------------------------------------------
+# The lip reader sometimes writes compound words as two words ("SOME ONE").
+# Only unambiguous pairs are joined ("any one", "every one", "in to" can be correct).
+COMPOUNDS = {
+    "some one": "someone", "some body": "somebody", "some thing": "something", "some where": "somewhere",
+    "any body": "anybody", "any thing": "anything", "any where": "anywhere",
+    "every body": "everybody", "every thing": "everything", "every where": "everywhere",
+    "no body": "nobody", "no where": "nowhere",
+    "my self": "myself", "your self": "yourself", "him self": "himself", "her self": "herself",
+    "it self": "itself", "our selves": "ourselves", "them selves": "themselves",
+    "to day": "today", "to night": "tonight", "to morrow": "tomorrow",
+    "with out": "without", "can not": "cannot", "week end": "weekend", "break fast": "breakfast",
+}
+
+
 def tidy(text):
-    text = text.strip().lower()
+    text = " " + " ".join(text.strip().lower().split()) + " "
+    for split, joined in COMPOUNDS.items():
+        text = text.replace(f" {split} ", f" {joined} ")
+    text = text.strip()
     if not text:
         return ""
+    text = " " + text + " "
+    text = text.replace(" i ", " I ").replace(" i'", " I'").strip()
     text = text[0].upper() + text[1:]
-    text = text.replace(" i ", " I ").replace(" i'", " I'")
     if text[-1] not in ".?!":
         text += "."
     return text
