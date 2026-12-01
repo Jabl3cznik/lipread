@@ -107,6 +107,15 @@ def write_clip(images, path, fps=MODEL_FPS):
     vw.release()
 
 
+def load_personal(vsr, weights):
+    """Swap in a model tuned to one person by tools/personalize.py."""
+    if weights:
+        import torch
+        vsr.model.model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=False))
+        vsr.model.model.eval()
+        print(f"Using personal model: {weights}")
+
+
 def enhance(gray):
     """Contrast boost for dim rooms (CLAHE on brightness)."""
     return cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
@@ -169,7 +178,19 @@ class App:
         print(f"Loading lip-reading model on {device} ...")
         self.vsr = InferencePipeline(MODEL_CONFIG, detector="mediapipe",
                                      face_track=True, device=device)
+        load_personal(self.vsr, args.weights)
         self.cleanup = Cleanup(None if args.no_cleanup else args.cleanup_model)
+        # recording mode: collect training clips for tools/personalize.py
+        self.sentences = []
+        if args.record:
+            self.sentences = [l.strip() for l in open(args.record, encoding="utf-8") if l.strip()]
+            self.rec_dir = os.path.abspath(os.path.join("data", "my_recordings"))
+            os.makedirs(self.rec_dir, exist_ok=True)
+            self.manifest = os.path.join(self.rec_dir, "manifest.tsv")
+            done = 0
+            if os.path.exists(self.manifest):
+                done = sum(1 for l in open(self.manifest, encoding="utf-8") if l.strip())
+            self.rec_index = done
         self.check = FaceCheck()
         self.keyboard = keyboard.Controller()
         self.recording = False
@@ -188,11 +209,24 @@ class App:
         else:
             self.recording = False
             frames, self.frames = self.frames, []
-            if frames and frames[-1][0] - frames[0][0] >= MIN_SECONDS:
+            if not frames or frames[-1][0] - frames[0][0] < MIN_SECONDS:
+                print("Too short - mouth at least one full second.")
+            elif self.sentences:
+                self._save_training_clip(frames)
+            else:
                 self.busy += 1
                 self.jobs.put(frames)
-            else:
-                print("Too short - mouth at least one full second.")
+
+    def _save_training_clip(self, frames):
+        if self.rec_index >= len(self.sentences):
+            return
+        cid = f"me_{self.rec_index + 1:04d}"
+        path = os.path.join(self.rec_dir, cid + ".mp4")
+        write_clip(retime_to_fps(frames), path)
+        with open(self.manifest, "a", encoding="utf-8") as f:
+            f.write(f"{cid}\t{path}\t{self.sentences[self.rec_index]}\n")
+        self.rec_index += 1
+        print(f"Saved {self.rec_index}/{len(self.sentences)}")
 
     def _worker(self):
         n = 0
@@ -240,6 +274,13 @@ class App:
             view = cv2.flip(frame, 1)  # mirror only the preview, never the recording
             color = (0, 200, 0) if ok else (0, 140, 255)
             cv2.putText(view, status, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+            if self.sentences:
+                if self.rec_index < len(self.sentences):
+                    line = f"{self.rec_index + 1}/{len(self.sentences)}: {self.sentences[self.rec_index]}"
+                else:
+                    line = "All sentences recorded - press Q"
+                cv2.rectangle(view, (0, view.shape[0] - 50), (view.shape[1], view.shape[0]), (0, 0, 0), -1)
+                cv2.putText(view, line, (10, view.shape[0] - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
             if self.recording:
                 cv2.circle(view, (view.shape[1] - 25, 25), 12, (0, 0, 255), -1)
                 cv2.putText(view, "REC", (view.shape[1] - 85, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
@@ -262,6 +303,9 @@ def main():
     ap.add_argument("--cleanup-model", default="qwen3:4b", help="Ollama model used to fix the text")
     ap.add_argument("--no-cleanup", action="store_true", help="type the raw lip-reading text")
     ap.add_argument("--enhance", action="store_true", help="contrast boost for dim rooms")
+    ap.add_argument("--weights", help="personal model made by tools/personalize.py")
+    ap.add_argument("--record", metavar="SENTENCES.txt",
+                    help="recording mode: show each sentence, save clips to data/my_recordings for tuning")
     ap.add_argument("--file", help="read a video file instead of the camera, print the text and exit")
     args = ap.parse_args()
 
@@ -275,6 +319,7 @@ def main():
         from pipelines.pipeline import InferencePipeline
         vsr = InferencePipeline(MODEL_CONFIG, detector="mediapipe", face_track=True,
                                 device=torch.device("cuda:0" if torch.cuda.is_available() else "cpu"))
+        load_personal(vsr, args.weights)
         print(vsr(args.file))
         return
     App(args).run()

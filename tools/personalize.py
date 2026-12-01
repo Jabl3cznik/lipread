@@ -14,6 +14,7 @@ import argparse
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -83,15 +84,22 @@ def cmd_prepare(a):
     pipe = load_pipeline()
     model = pipe.model.model
     os.makedirs(a.cache_dir, exist_ok=True)
-    rows = [l.rstrip("\n").split("\t") for l in open(a.manifest) if l.strip()]
+    rows = [l.rstrip("\n").split("\t") for l in open(a.manifest, encoding="utf-8") if l.strip()]
+    have_ffmpeg = shutil.which("ffmpeg") is not None
+    if not have_ffmpeg:
+        print("ffmpeg not found: using videos as they are (fine for clips from lipread_app.py --record, "
+              "which are already 25 fps)")
     with tempfile.TemporaryDirectory() as td:
         for cid, path, text in rows:
             out = os.path.join(a.cache_dir, cid + ".pt")
             if os.path.exists(out):
                 continue
             tmp = os.path.join(td, "c.mp4")
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", path, "-an", "-vf", "fps=25",
-                            "-c:v", "libx264", "-crf", "18", tmp], check=True)
+            if have_ffmpeg:
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", path, "-an", "-vf", "fps=25",
+                                "-c:v", "libx264", "-crf", "18", tmp], check=True)
+            else:
+                tmp = path
             try:
                 lm = pipe.landmarks_detector(tmp)
                 video = pipe.dataloader.load_data(tmp, lm)
@@ -205,7 +213,7 @@ def main():
     p = sub.add_parser("train"); p.add_argument("cache_dir"); p.add_argument("train_ids"); p.add_argument("val_ids"); p.add_argument("out")
     p.add_argument("--epochs", type=int, default=15); p.add_argument("--lr", type=float, default=5e-5)
     p.add_argument("--ctc-weight", type=float, default=0.1); p.add_argument("--patience", type=int, default=3)
-    p.add_argument("--spm", default="unigram5000.model", help="SentencePiece model from the auto_avsr repo (spm/unigram/unigram5000.model)")
+    p.add_argument("--spm", default="benchmarks/spm/unigram5000.model", help="tokenizer (downloaded by download_models.py)")
     p = sub.add_parser("evaluate"); p.add_argument("cache_dir"); p.add_argument("ids"); p.add_argument("--weights")
     a = ap.parse_args()
     {"prepare": cmd_prepare, "train": cmd_train, "evaluate": cmd_evaluate}[a.cmd](a)
