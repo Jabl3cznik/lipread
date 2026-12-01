@@ -1,0 +1,215 @@
+"""Tune the lip-reading model to one person (CPU friendly).
+
+Only the last encoder blocks and the decoder are trained; the earlier layers are
+frozen and their output is computed once and cached, so this runs without a GPU.
+
+Usage:
+  python tools/personalize.py prepare  <manifest.tsv> <cache_dir>
+  python tools/personalize.py train    <cache_dir> <train_ids.txt> <val_ids.txt> <out.pth>
+  python tools/personalize.py evaluate <cache_dir> <ids.txt> [--weights out.pth]
+
+manifest.tsv: <id>\t<video path>\t<sentence>   (one line per clip, video at any fps)
+"""
+import argparse
+import os
+import random
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+import torch
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+os.chdir(HERE)
+torch.set_num_threads(os.cpu_count() or 4)
+
+CONFIG = "configs/LRS3_V_WER19.1.ini"
+N_TRAINABLE_BLOCKS = 3  # last encoder blocks that are tuned
+
+
+def load_pipeline():
+    from pipelines.pipeline import InferencePipeline
+    return InferencePipeline(CONFIG, detector="mediapipe", face_track=True, device=torch.device("cpu"))
+
+
+def tokenizer(spm_path):
+    import sentencepiece as spm
+    sp = spm.SentencePieceProcessor(model_file=spm_path)
+    units = ["<blank>"] + [l.split()[0] for l in open("pipelines/tokens/unigram5000_units.txt").read().splitlines()] + ["<eos>"]
+    idx = {u: i for i, u in enumerate(units)}
+
+    def encode(text):
+        text = re.sub(r"[^A-Z0-9' ]+", " ", text.upper()).strip()
+        return [idx[p] for p in sp.encode(text, out_type=str) if p in idx]
+    return encode
+
+
+def split_encoder(model):
+    enc = model.encoder
+    blocks = list(enc.encoders)
+    k = len(blocks) - N_TRAINABLE_BLOCKS
+    return enc, blocks[:k], blocks[k:]
+
+
+def frozen_features(model, video):
+    """frontend + embedding + frozen blocks -> cacheable features"""
+    enc, frozen, _ = split_encoder(model)
+    with torch.no_grad():
+        x = enc.frontend(video.unsqueeze(0))
+        x = enc.embed(x)
+        masks = None
+        for b in frozen:
+            x, masks = b(x, masks)
+    return x  # tensor or (tensor, pos_emb)
+
+
+def trainable_forward(model, feats):
+    enc, _, trainable = split_encoder(model)
+    x, masks = feats, None
+    for b in trainable:
+        x, masks = b(x, masks)
+    if isinstance(x, tuple):
+        x = x[0]
+    if enc.normalize_before:
+        x = enc.after_norm(x)
+    return x
+
+
+# ----------------------------------------------------------------------------
+def cmd_prepare(a):
+    pipe = load_pipeline()
+    model = pipe.model.model
+    os.makedirs(a.cache_dir, exist_ok=True)
+    rows = [l.rstrip("\n").split("\t") for l in open(a.manifest) if l.strip()]
+    with tempfile.TemporaryDirectory() as td:
+        for cid, path, text in rows:
+            out = os.path.join(a.cache_dir, cid + ".pt")
+            if os.path.exists(out):
+                continue
+            tmp = os.path.join(td, "c.mp4")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", path, "-an", "-vf", "fps=25",
+                            "-c:v", "libx264", "-crf", "18", tmp], check=True)
+            try:
+                lm = pipe.landmarks_detector(tmp)
+                video = pipe.dataloader.load_data(tmp, lm)
+            except Exception as e:
+                print(f"skip {cid}: {e}")
+                continue
+            feats = frozen_features(model, video)
+            torch.save({"text": text, "video": video, "feats": feats}, out)
+            print(f"prepared {cid} ({video.shape[0]} frames)", flush=True)
+
+
+def loss_fn(model, feats, ys, ctc_weight):
+    from espnet.nets.pytorch_backend.transformer.add_sos_eos import add_sos_eos
+    from espnet.nets.pytorch_backend.transformer.mask import target_mask
+    hs = trainable_forward(model, feats)
+    hlens = torch.tensor([hs.size(1)])
+    ys = torch.tensor([ys])
+    loss_ctc = model.ctc(hs, hlens, ys)
+    ys_in, ys_out = add_sos_eos(ys, model.sos, model.eos, model.ignore_id)
+    pred, _ = model.decoder(ys_in, target_mask(ys_in, model.ignore_id), hs, None)
+    loss_att = model.criterion(pred, ys_out)
+    return ctc_weight * loss_ctc + (1 - ctc_weight) * loss_att
+
+
+def load_items(cache_dir, ids_file, encode):
+    items = []
+    for cid in open(ids_file).read().split():
+        p = os.path.join(cache_dir, cid + ".pt")
+        if os.path.exists(p):
+            d = torch.load(p, weights_only=False)
+            items.append((cid, d["feats"], encode(d["text"]), d["text"], d["video"]))
+    return items
+
+
+def cmd_train(a):
+    pipe = load_pipeline()
+    model = pipe.model.model
+    encode = tokenizer(a.spm)
+    train = load_items(a.cache_dir, a.train_ids, encode)
+    val = load_items(a.cache_dir, a.val_ids, encode)
+    print(f"train clips: {len(train)}  val clips: {len(val)}")
+
+    for p in model.parameters():
+        p.requires_grad = False
+    enc, _, trainable = split_encoder(model)
+    params = [p for b in trainable for p in b.parameters()]
+    params += list(model.decoder.parameters()) + list(model.ctc.parameters())
+    if enc.normalize_before:
+        params += list(enc.after_norm.parameters())
+    for p in params:
+        p.requires_grad = True
+    print(f"trainable parameters: {sum(p.numel() for p in params)/1e6:.1f}M")
+    opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.01)
+
+    def evaluate_loss():
+        model.eval()
+        with torch.no_grad():
+            return sum(loss_fn(model, f, y, a.ctc_weight).item() for _, f, y, _, _ in val) / max(len(val), 1)
+
+    best = evaluate_loss()
+    print(f"epoch 0  val loss {best:.3f}")
+    torch.save({k: v for k, v in model.state_dict().items()}, a.out)
+    bad = 0
+    for ep in range(1, a.epochs + 1):
+        model.train()
+        random.shuffle(train)
+        t, tot = time.time(), 0.0
+        for _, f, y, _, _ in train:
+            loss = loss_fn(model, f, y, a.ctc_weight)
+            opt.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(params, 5.0)
+            opt.step()
+            tot += loss.item()
+        v = evaluate_loss()
+        print(f"epoch {ep}  train loss {tot/len(train):.3f}  val loss {v:.3f}  ({time.time()-t:.0f}s)", flush=True)
+        if v < best:
+            best, bad = v, 0
+            torch.save(model.state_dict(), a.out)
+        else:
+            bad += 1
+            if bad >= a.patience:
+                break
+    print(f"best val loss {best:.3f}, saved {a.out}")
+
+
+def cmd_evaluate(a):
+    sys.path.insert(0, os.path.join(HERE, "tools"))
+    pipe = load_pipeline()
+    if a.weights:
+        pipe.model.model.load_state_dict(torch.load(a.weights, weights_only=False))
+    pipe.model.model.eval()
+    from eval_utils import wer_counts
+    tot_e = tot_w = 0
+    for cid in open(a.ids).read().split():
+        p = os.path.join(a.cache_dir, cid + ".pt")
+        if not os.path.exists(p):
+            continue
+        d = torch.load(p, weights_only=False)
+        hyp = pipe.model.infer(d["video"])
+        e, w = wer_counts(d["text"], hyp)
+        tot_e += e; tot_w += w
+        print(f"[{e}/{w}] REF: {d['text']} | HYP: {hyp}", flush=True)
+    print(f"WER: {tot_e/max(tot_w,1):.1%} ({tot_e}/{tot_w})")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prepare"); p.add_argument("manifest"); p.add_argument("cache_dir")
+    p = sub.add_parser("train"); p.add_argument("cache_dir"); p.add_argument("train_ids"); p.add_argument("val_ids"); p.add_argument("out")
+    p.add_argument("--epochs", type=int, default=15); p.add_argument("--lr", type=float, default=5e-5)
+    p.add_argument("--ctc-weight", type=float, default=0.1); p.add_argument("--patience", type=int, default=3)
+    p.add_argument("--spm", default="unigram5000.model", help="SentencePiece model from the auto_avsr repo (spm/unigram/unigram5000.model)")
+    p = sub.add_parser("evaluate"); p.add_argument("cache_dir"); p.add_argument("ids"); p.add_argument("--weights")
+    a = ap.parse_args()
+    {"prepare": cmd_prepare, "train": cmd_train, "evaluate": cmd_evaluate}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()
