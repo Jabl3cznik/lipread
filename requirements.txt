@@ -1,0 +1,16 @@
+# Versions are pinned on purpose: newer torchvision removed read_video,
+# newer av removed AVError, and newer mediapipe removed mp.solutions.
+# All three break the lip-reading pipeline.
+torch==2.5.1
+torchvision==0.20.1
+torchaudio==2.5.1
+av==12.3.0
+numpy==1.26.4
+mediapipe==0.10.14
+opencv-python==4.11.0.86
+scipy
+scikit-image
+six
+sentencepiece
+pynput
+ollama
