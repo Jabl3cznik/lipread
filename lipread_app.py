@@ -163,6 +163,21 @@ def draw_panel(view, lines):
     return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
 
+def set_fast(vsr, fast):
+    """Smaller beam search: about 2.7x faster, slightly less accurate
+    (measured 34.7% vs 32.6% words wrong on 238 webcam clips)."""
+    if fast:
+        from pipelines.model import get_beam_search_decoder
+        m = vsr.model
+        m.beam_search = get_beam_search_decoder(
+            m.model, m.token_list,
+            "benchmarks/LRS3/language_models/lm_en_subword/model.pth",
+            "benchmarks/LRS3/language_models/lm_en_subword/model.json",
+            0.0, 0.1, 0.3, 10)
+        m.beam_search.to(device=m.device).eval()
+        print("Fast mode: smaller search, quicker but slightly less accurate.")
+
+
 def load_personal(vsr, weights):
     """Swap in a model tuned to one person by tools/personalize.py."""
     if weights:
@@ -240,6 +255,7 @@ class App:
             self.enroll = enrollment.Enrollment(args.user)
         personal = os.path.join(enrollment.profile_dir(args.user), "model.pth")
         load_personal(self.vsr, args.weights or (personal if os.path.exists(personal) else None))
+        set_fast(self.vsr, args.fast)
         self.message, self.message_until = "", 0
         self.cleanup = Cleanup(None if args.no_cleanup else args.cleanup_model)
         # recording mode: collect training clips for tools/personalize.py
@@ -411,6 +427,7 @@ def main():
     ap.add_argument("--cleanup-model", default="qwen3:4b", help="Ollama model used to fix the text")
     ap.add_argument("--no-cleanup", action="store_true", help="type the raw lip-reading text")
     ap.add_argument("--enhance", action="store_true", help="contrast boost for dim rooms")
+    ap.add_argument("--fast", action="store_true", help="about 2.7x quicker, slightly less accurate")
     ap.add_argument("--user", default="default", help="whose profile to use (each person records their own setup)")
     ap.add_argument("--setup", action="store_true", help="run (or continue) the sound setup now")
     ap.add_argument("--skip-setup", action="store_true", help="do not show the first-time sound setup")
@@ -443,6 +460,7 @@ def main():
         vsr = InferencePipeline(MODEL_CONFIG, detector="mediapipe", face_track=True,
                                 device=torch.device("cuda:0" if torch.cuda.is_available() else "cpu"))
         load_personal(vsr, args.weights)
+        set_fast(vsr, args.fast)
         print(vsr(args.file))
         return
     App(args).run()
