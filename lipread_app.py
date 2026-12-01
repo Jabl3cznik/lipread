@@ -107,6 +107,62 @@ def write_clip(images, path, fps=MODEL_FPS):
     vw.release()
 
 
+_FONT_CACHE = {}
+FONT_FILES = [
+    r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf",
+]
+
+
+def _font(size):
+    if size not in _FONT_CACHE:
+        from PIL import ImageFont
+        font = None
+        for f in FONT_FILES:
+            if os.path.exists(f):
+                font = ImageFont.truetype(f, size)
+                break
+        _FONT_CACHE[size] = font
+    return _FONT_CACHE[size]
+
+
+def draw_panel(view, lines):
+    """Draw lines of text (with IPA symbols such as ʃ θ ŋ) on a dark panel at
+    the bottom of the image. lines: list of (text, scale)."""
+    from PIL import Image, ImageDraw
+    w = view.shape[1]
+    font_of = lambda s: _font(int(32 * s))
+    if font_of(1.0) is None:  # no TrueType font: plain OpenCV text without IPA
+        y = view.shape[0] - 25 * len(lines)
+        for text, s in lines:
+            cv2.putText(view, text.encode("ascii", "replace").decode(), (10, y),
+                        cv2.FONT_HERSHEY_SIMPLEX, s * 0.8, (255, 255, 255), 1)
+            y += 25
+        return view
+    measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    wrapped = []
+    for text, s in lines:
+        f, line = font_of(s), ""
+        for word in text.split(" "):
+            test = (line + " " + word).strip()
+            if measure.textlength(test, font=f) > w - 20 and line:
+                wrapped.append((line, f)); line = word
+            else:
+                line = test
+        wrapped.append((line, f))
+    heights = [f.size + 6 for _, f in wrapped]
+    top = view.shape[0] - sum(heights) - 10
+    img = Image.fromarray(cv2.cvtColor(view, cv2.COLOR_BGR2RGB))
+    d = ImageDraw.Draw(img, "RGBA")
+    d.rectangle([0, top - 6, w, view.shape[0]], fill=(0, 0, 0, 190))
+    y = top
+    for (line, f), h in zip(wrapped, heights):
+        d.text((10, y), line, font=f, fill=(255, 255, 255))
+        y += h
+    return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+
+
 def load_personal(vsr, weights):
     """Swap in a model tuned to one person by tools/personalize.py."""
     if weights:
@@ -178,7 +234,13 @@ class App:
         print(f"Loading lip-reading model on {device} ...")
         self.vsr = InferencePipeline(MODEL_CONFIG, detector="mediapipe",
                                      face_track=True, device=device)
-        load_personal(self.vsr, args.weights)
+        import enrollment
+        self.enroll = None
+        if not args.record and (args.setup or (enrollment.status(args.user) == "new" and not args.skip_setup)):
+            self.enroll = enrollment.Enrollment(args.user)
+        personal = os.path.join(enrollment.profile_dir(args.user), "model.pth")
+        load_personal(self.vsr, args.weights or (personal if os.path.exists(personal) else None))
+        self.message, self.message_until = "", 0
         self.cleanup = Cleanup(None if args.no_cleanup else args.cleanup_model)
         # recording mode: collect training clips for tools/personalize.py
         self.sentences = []
@@ -202,10 +264,27 @@ class App:
         self.hotkey = keyboard.GlobalHotKeys({args.hotkey: self.toggle})
         self.hotkey.start()
 
+    def say(self, text, seconds=2.5):
+        print(text)
+        self.message, self.message_until = text, time.time() + seconds
+
     def toggle(self):
+        if self.enroll and not self.enroll.started:
+            self.enroll.start()  # F9 on the welcome screen begins the setup
+            return
+        if self.enroll and self.enroll.finished:
+            return
         if not self.recording:
             self.frames = []
             self.recording = True
+        elif self.enroll:
+            self.recording = False
+            frames, self.frames = self.frames, []
+            msg = self.enroll.save(frames, retime_to_fps, write_clip) if frames else "Too short - try again"
+            if msg:
+                self.say(msg)
+            if self.enroll.finished:
+                threading.Thread(target=self._finish_setup, daemon=True).start()
         else:
             self.recording = False
             frames, self.frames = self.frames, []
@@ -227,6 +306,14 @@ class App:
             f.write(f"{cid}\t{path}\t{self.sentences[self.rec_index]}\n")
         self.rec_index += 1
         print(f"Saved {self.rec_index}/{len(self.sentences)}")
+
+    def _finish_setup(self):
+        import enrollment
+        print("\nSetup finished. Checking how well each sound is read (this takes a few minutes)...")
+        report = enrollment.make_report(self.args.user, self.vsr)
+        print("\n" + report + "\n")
+        self.enroll = None
+        self.say("Setup done - you can dictate now (report saved).", 5)
 
     def _worker(self):
         n = 0
@@ -281,16 +368,37 @@ class App:
                     line = "All sentences recorded - press Q"
                 cv2.rectangle(view, (0, view.shape[0] - 50), (view.shape[1], view.shape[0]), (0, 0, 0), -1)
                 cv2.putText(view, line, (10, view.shape[0] - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+            enroll = self.enroll
+            if enroll:
+                panel = enroll.lines()
+                if time.time() < self.message_until:
+                    panel = [(self.message, 0.55)] + panel
+                view = draw_panel(view, panel)
+            elif time.time() < self.message_until:
+                view = draw_panel(view, [(self.message, 0.6)])
             if self.recording:
                 cv2.circle(view, (view.shape[1] - 25, 25), 12, (0, 0, 255), -1)
                 cv2.putText(view, "REC", (view.shape[1] - 85, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
             elif self.busy > 0:
-                cv2.putText(view, "Reading lips...", (10, view.shape[0] - 15),
+                cv2.putText(view, "Reading lips...", (10, 60),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
             cv2.imshow("Lipread", view)
             k = cv2.waitKey(1) & 0xFF
             if k in (ord("q"), ord("Q")) or cv2.getWindowProperty("Lipread", cv2.WND_PROP_VISIBLE) < 1:
                 break
+            if enroll and not self.recording:
+                if k in (ord("s"), ord("S")) and not enroll.started:
+                    enroll.skip_setup()
+                    self.enroll = None
+                    self.say("Setup skipped. Run with --setup to do it later.", 4)
+                elif k in (ord("n"), ord("N")) and enroll.started and not enroll.finished:
+                    enroll.skip_sound()
+                    self.say("Skipped that sound.")
+                    if enroll.finished:
+                        threading.Thread(target=self._finish_setup, daemon=True).start()
+                elif k in (ord("r"), ord("R")) and enroll.started:
+                    enroll.redo()
+                    self.say("OK - record that one again.")
         cam.release()
         cv2.destroyAllWindows()
         self.hotkey.stop()
@@ -303,7 +411,12 @@ def main():
     ap.add_argument("--cleanup-model", default="qwen3:4b", help="Ollama model used to fix the text")
     ap.add_argument("--no-cleanup", action="store_true", help="type the raw lip-reading text")
     ap.add_argument("--enhance", action="store_true", help="contrast boost for dim rooms")
-    ap.add_argument("--weights", help="personal model made by tools/personalize.py")
+    ap.add_argument("--user", default="default", help="whose profile to use (each person records their own setup)")
+    ap.add_argument("--setup", action="store_true", help="run (or continue) the sound setup now")
+    ap.add_argument("--skip-setup", action="store_true", help="do not show the first-time sound setup")
+    ap.add_argument("--report", action="store_true", help="re-make the sound report for --user and exit")
+    ap.add_argument("--weights", help="personal model made by tools/personalize.py "
+                                      "(default: data/profiles/<user>/model.pth if it exists)")
     ap.add_argument("--record", metavar="SENTENCES.txt",
                     help="recording mode: show each sentence, save clips to data/my_recordings for tuning")
     ap.add_argument("--file", help="read a video file instead of the camera, print the text and exit")
@@ -314,6 +427,16 @@ def main():
     if not os.path.isfile(os.path.join("benchmarks", "LRS3", "models", "LRS3_V_WER19.1", "model.pth")):
         sys.exit("Model files are missing. Run:  python download_models.py")
 
+    if args.report:
+        import torch
+        import enrollment
+        from pipelines.pipeline import InferencePipeline
+        vsr = InferencePipeline(MODEL_CONFIG, detector="mediapipe", face_track=True,
+                                device=torch.device("cuda:0" if torch.cuda.is_available() else "cpu"))
+        personal = os.path.join(enrollment.profile_dir(args.user), "model.pth")
+        load_personal(vsr, args.weights or (personal if os.path.exists(personal) else None))
+        print(enrollment.make_report(args.user, vsr))
+        return
     if args.file:
         import torch
         from pipelines.pipeline import InferencePipeline

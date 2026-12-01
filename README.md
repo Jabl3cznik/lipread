@@ -41,7 +41,37 @@ cleanup AI). Options, added after `lipread_app.py` (or after `START.bat`):
 - Mouth clearly and a little slower than normal. Pause before and after.
 - Sentences of at least one second. Very short words alone are hard.
 
-## Make it learn your face (personal tuning)
+## First-time setup: record the English sounds
+
+The first time someone uses Lipread, the camera window offers a setup
+(about 15 minutes). For each of the 44 sounds of English it asks for three
+short recordings:
+
+1. the sound on its own, e.g. /θ/ - "tongue between your teeth, blow: thhh"
+2. an example word - "thin"
+3. a sentence full of that sound - "I think three things are worth it"
+
+Keys: **F9** record/stop, **R** redo the last recording, **N** skip a sound,
+**Q** pause (it continues where you stopped next time), **S** skip the whole
+setup on the welcome screen.
+
+Each person has their own profile: `START.bat --user Anna`. Recordings are
+saved in `data\profiles\<name>\`. When the setup is finished, a report
+(`report.txt` in the same folder) lists which sounds the lip reader reads well
+for that person and which it does not. Sounds made at the back of the mouth
+(/k/, /g/, /ŋ/, /h/) are marked as hard to see for everyone.
+
+Then tune the model on those recordings (one command, 10-30 minutes):
+```
+.venv\Scripts\python.exe tools\personalize.py auto data\profiles\<name>\manifest.tsv data\profiles\<name>\model.pth
+```
+From then on the app loads `data\profiles\<name>\model.pth` automatically
+for that person.
+
+Other options: `--setup` runs or continues the setup later, `--skip-setup`
+hides it, `--report` remakes the report.
+
+## Personal tuning with your own sentences
 
 Tuning the model on your own recordings is the biggest accuracy gain we found
 (see results below).
