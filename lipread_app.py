@@ -171,7 +171,7 @@ def make_recognizer(args, phrases=True):
     personal = os.path.join(prof, "model.pth")
     book = args.phrases or os.path.join(prof, "phrases.txt")
     return Recognizer(weights=args.weights or (personal if os.path.exists(personal) else None),
-                      fast=args.fast, mirror=not args.no_mirror,
+                      fast=args.fast, mirror=args.mirror,
                       phrases=book if phrases and os.path.exists(book) else None)
 
 
@@ -429,8 +429,8 @@ def main():
     ap.add_argument("--cleanup-model", default="qwen3:4b", help="Ollama model used by --cleanup")
     ap.add_argument("--enhance", action="store_true", help="contrast boost for dim rooms")
     ap.add_argument("--fast", action="store_true", help="about 2.7x quicker, slightly less accurate")
-    ap.add_argument("--no-mirror", action="store_true",
-                    help="do not also read the mirrored video (slightly faster, slightly less accurate)")
+    ap.add_argument("--mirror", action="store_true",
+                    help="also read the mirrored video and average (no clear gain in tests)")
     ap.add_argument("--phrases", metavar="PHRASES.txt",
                     help="phrasebook: your own phrases, one per line, typed exactly when they match "
                          "(default: data/profiles/<user>/phrases.txt if it exists)")
