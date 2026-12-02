@@ -1,18 +1,23 @@
-"""Turns a video clip into text. Used by the app, the setup report and tests.
+"""Turns video clips into text. Used by the app, the setup report and tests.
 
 Options (all measured in tests, see README):
   weights   - a personal model made by tools/personalize.py
   fast      - smaller beam search: ~2.7x faster, ~2 points less accurate
-  mirror    - also read the mirrored video and average (off by default: on 238
-              clips 32.6% -> 32.1%, 13 better / 12 worse - within noise)
+  mirror    - also read the mirrored video and average (no clear gain in tests)
   phrases   - a phrasebook: if one of the person's own phrases fits the lips
               about as well as the free guess, type the phrase exactly
-  contacts  - names (one per line) that get a small bonus inside sentences:
-              names right 6/20 -> 10/20, wrong names in 4 of 238 name-free sentences
+  templates - sentence patterns such as  {call|text} {Anna|Tom} {now|tonight};
+              the best-fitting sentence of each pattern is treated like a phrase
+              (GRID robot sentences: free reading 101% WER -> patterns 20%)
+  contacts  - names (one per line) that get a small bonus inside sentences
   word_list - list mode: always answer with the best item of a list (single
               words, commands, names). With reference clips (the person's setup
-              recordings) a 'magnet word' correction is applied: 100 single words
-              42% -> 50% right, 192 list sentences 91% -> 99-100% right
+              recordings) a 'magnet word' correction is applied.
+
+Several takes: `again(path)` adds another recording of the SAME utterance and
+reads all takes together (each take's evidence is added up). Measured: 2 takes
+of the same sentence 10.2% -> 7.1% WER, 3 takes 14.0% -> 4.6%; single GRID
+letters with the magnet correction 40% -> 47% (2 takes) -> 55% (3 takes).
 """
 import hashlib
 import json
@@ -21,24 +26,26 @@ import re
 
 import torch
 
+import scoring
+
 MODEL_CONFIG = os.path.join("configs", "LRS3_V_WER19.1.ini")
 LM = ("benchmarks/LRS3/language_models/lm_en_subword/model.pth",
       "benchmarks/LRS3/language_models/lm_en_subword/model.json")
 SPM = os.path.join("benchmarks", "spm", "unigram5000.model")
-# A phrase is used if its score is at most this much below the free guess.
-# Higher = phrases used more often (more help, but more wrong picks).
-# Tuned models, fresh test clips, 75% of the person's sentences in the book:
-#   person A: margin 6 -> 11.6% WER, 10 -> 10.6%, 15 -> 10.7%
-#   person B: margin 6 -> 33.7%, 10 -> 25.7%, 15 -> 28.6% (and worse than no
-#   phrasebook at 15 when few of their sentences are in the book)
+# A phrase is used if its video score is at most this much (per take) below the
+# free guess. Higher = phrases used more often (more help, but more wrong picks).
 PHRASE_MARGIN = 10.0
 CONTACT_BONUS = 4.0   # tested 2/4/8: 4 balances names found vs names wrongly inserted
 MAGNET = 1.0          # strength of the 'magnet word' correction in list mode
+CTC_WEIGHT = 0.1
+LM_WEIGHT = 0.3
+N_ALTERNATIVES = 5
 
 
 class Recognizer:
     def __init__(self, weights=None, fast=False, mirror=False, phrases=None, device=None,
-                 phrase_margin=PHRASE_MARGIN, contacts=None, word_list=None, reference_clips=()):
+                 phrase_margin=PHRASE_MARGIN, contacts=None, word_list=None, reference_clips=(),
+                 templates=None):
         from pipelines.pipeline import InferencePipeline
         from pipelines.model import get_beam_search_decoder
         self.device = device or torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -51,9 +58,11 @@ class Recognizer:
         self.model.eval()
         if fast:
             self.avsr.beam_search = get_beam_search_decoder(self.model, self.avsr.token_list, LM[0], LM[1],
-                                                            0.0, 0.1, 0.3, 10)
+                                                            0.0, CTC_WEIGHT, LM_WEIGHT, 10)
             self.avsr.beam_search.to(device=self.device).eval()
             print("Fast mode: smaller search, quicker but slightly less accurate.")
+        self.lm = self.avsr.beam_search.full_scorers.get("lm")
+        self.eos = self.model.odim - 1
         self.mirror = mirror
         self.phrase_margin = phrase_margin
         self.weights = weights
@@ -61,6 +70,9 @@ class Recognizer:
         self.phrases = []
         if phrases:
             self.load_phrases(phrases)
+        self.templates = []
+        if templates:
+            self.load_templates(templates)
         self.contacts = set()
         if contacts:
             self.contacts = {w.lower() for l in self._lines(contacts) for w in re.findall(r"[A-Za-z']+", l)}
@@ -68,6 +80,8 @@ class Recognizer:
         self.word_list, self.word_ref = [], None
         if word_list:
             self.load_word_list(word_list, reference_clips)
+        self.takes = []           # [(enc, nbest)] of the last utterance, for again()
+        self.alternatives = []    # next-best answers for the last utterance
 
     # -- helpers ---------------------------------------------------------
     @staticmethod
@@ -85,11 +99,19 @@ class Recognizer:
                                                               out_type=str) if p in idx]
         return self._tok(text)
 
-    # -- phrasebook ------------------------------------------------------
+    def _video(self, encs, token_lists):
+        return scoring.video_scores(self.model, encs, token_lists, CTC_WEIGHT)
+
+    # -- phrasebook and templates -----------------------------------------
     def load_phrases(self, path):
         self.phrases = [(p, self.tok(p)) for p in self._lines(path)]
         self.phrases = [(p, t) for p, t in self.phrases if t]
         print(f"Phrasebook: {len(self.phrases)} phrases from {path}")
+
+    def load_templates(self, path):
+        self.templates = [scoring.parse_template(l) for l in self._lines(path)]
+        self.templates = [t for t in self.templates if t]
+        print(f"Templates: {len(self.templates)} sentence patterns from {path}")
 
     # -- list mode -------------------------------------------------------
     def load_word_list(self, path, reference_clips=()):
@@ -104,46 +126,21 @@ class Recognizer:
         cache = os.path.splitext(path)[0] + f".reference-{key}.json"
         if os.path.exists(cache):
             self.word_ref = json.load(open(cache))
-        else:
-            print(f"  computing the magnet-word correction from {len(refs)} reference clips (once)...")
-            sums = [0.0] * len(self.word_list)
-            n = 0
-            for clip in refs:
-                try:
-                    enc = self.encode_file(clip)
-                except Exception:
-                    continue
-                with torch.no_grad():
-                    for i, sc in enumerate(self._score(enc, [t for _, t in self.word_list])):
-                        sums[i] += sc
-                n += 1
-            if n:
-                self.word_ref = [x / n for x in sums]
-                json.dump(self.word_ref, open(cache, "w"))
+            return
+        print(f"  computing the magnet-word correction from {len(refs)} reference clips (once)...")
+        sums, n = [0.0] * len(self.word_list), 0
+        for clip in refs:
+            try:
+                enc = self.encode_file(clip)
+            except Exception:
+                continue
+            sums = [a + b for a, b in zip(sums, self._video([enc], [t for _, t in self.word_list]))]
+            n += 1
+        if n:
+            self.word_ref = [x / n for x in sums]
+            json.dump(self.word_ref, open(cache, "w"))
 
-    def _score(self, enc, token_lists, ctc_weight=0.1):
-        """How well each token sequence explains the video (log-likelihood, higher = better)."""
-        from espnet.nets.pytorch_backend.transformer.mask import target_mask
-        sos = eos = self.model.odim - 1
-        B, L = len(token_lists), max(len(t) for t in token_lists) + 1
-        ys_in = torch.full((B, L), eos, dtype=torch.long, device=enc.device)
-        for i, t in enumerate(token_lists):
-            ys_in[i, 0] = sos
-            ys_in[i, 1:len(t) + 1] = torch.tensor(t)
-        pred, _ = self.model.decoder(ys_in, target_mask(ys_in, -1), enc.unsqueeze(0).expand(B, -1, -1), None)
-        logp = torch.log_softmax(pred, dim=-1)
-        lp = self.model.ctc.log_softmax(enc.unsqueeze(0)).transpose(0, 1)
-        T = lp.size(0)
-        out = []
-        for i, t in enumerate(token_lists):
-            tgt = t + [eos]
-            att = sum(logp[i, j, tgt[j]].item() for j in range(len(tgt)))
-            ctc = -torch.nn.functional.ctc_loss(lp, torch.tensor([t]), torch.tensor([T]), torch.tensor([len(t)]),
-                                                blank=0, reduction="sum", zero_infinity=True).item()
-            out.append((1 - ctc_weight) * att + ctc_weight * ctc)
-        return out
-
-    # -- main entry ------------------------------------------------------
+    # -- reading ---------------------------------------------------------
     def encode_file(self, path):
         landmarks = self.pipe.landmarks_detector(path)
         video = self.pipe.dataloader.load_data(path, landmarks)
@@ -161,32 +158,92 @@ class Recognizer:
         t = "".join(self.avsr.token_list[i] for i in ids[1:] if self.avsr.token_list[i] != "<eos>")
         return t.replace("▁", " ").strip()
 
-    def decode(self, enc, use_phrases=True):
-        """Returns (text, used_phrase_or_list_item: bool)."""
+    def _nbest(self, enc):
+        with torch.no_grad():
+            hyps = self.avsr.beam_search(enc)
+        out = []
+        for h in hyps[:40]:
+            text = self._text(h)
+            bonus = CONTACT_BONUS * sum(w in self.contacts for w in re.findall(r"[a-z']+", text.lower())) \
+                if self.contacts else 0.0
+            out.append((text, float(h.score) + bonus))
+        return out
+
+    def _free(self, takes):
+        """Best free guess over all takes: (text, video score, alternatives)."""
+        if len(takes) == 1:
+            ranked = sorted(takes[0][1], key=lambda x: -x[1])
+            cands = [t for t, _ in ranked]
+            vs = self._video([takes[0][0]], [self.tok(cands[0]) or [1]])[0]
+            return cands[0], vs, cands
+        cands = list(dict.fromkeys(t for _, nb in takes for t, _ in nb))
+        toks = [self.tok(c) or [1] for c in cands]
+        vis = self._video([e for e, _ in takes], toks)
+        lm = scoring.lm_scores(self.lm, toks, self.eos) if self.lm is not None else [0.0] * len(cands)
+        bonus = [CONTACT_BONUS * sum(w in self.contacts for w in re.findall(r"[a-z']+", c.lower()))
+                 for c in cands] if self.contacts else [0.0] * len(cands)
+        tot = [v + LM_WEIGHT * l + b for v, l, b in zip(vis, lm, bonus)]
+        order = sorted(range(len(cands)), key=lambda i: -tot[i])
+        return cands[order[0]], vis[order[0]], [cands[i] for i in order]
+
+    def decode_takes(self, takes, use_phrases=True):
+        """takes: [(enc, nbest or None)]. Returns (text, used_phrase_or_list_item)."""
+        encs = [e for e, _ in takes]
         with torch.no_grad():
             if self.word_list and use_phrases:  # list mode: always one of the items
-                sc = self._score(enc, [t for _, t in self.word_list])
+                toks = [t for _, t in self.word_list]
+                sc = self._video(encs, toks)
                 if self.word_ref:
-                    sc = [s - MAGNET * r for s, r in zip(sc, self.word_ref)]
-                return self.word_list[max(range(len(sc)), key=sc.__getitem__)][0], True
-            hyps = self.avsr.beam_search(enc)
-            best_hyp = hyps[0]
-            if self.contacts:  # small bonus for guesses containing a contact name
-                best_hyp = max(hyps[:20], key=lambda h: float(h.score) + CONTACT_BONUS * sum(
-                    w in self.contacts for w in re.findall(r"[a-z']+", self._text(h).lower())))
-            free = self._text(best_hyp)
-            if not self.phrases or not use_phrases:
+                    sc = [s - MAGNET * len(encs) * r for s, r in zip(sc, self.word_ref)]
+                order = sorted(range(len(sc)), key=lambda i: -sc[i])
+                self.alternatives = [self.word_list[i][0] for i in order[:N_ALTERNATIVES]]
+                return self.alternatives[0], True
+            takes = [(e, nb if nb is not None else self._nbest(e)) for e, nb in takes]
+            self.takes = takes
+            free, free_vs, alts = self._free(takes)
+            self.alternatives = alts[:N_ALTERNATIVES]
+            if not use_phrases or not (self.phrases or self.templates):
                 return free, False
-            scores = self._score(enc, [t for _, t in self.phrases])
-            best = max(range(len(scores)), key=scores.__getitem__)
-            free_score = self._score(enc, [self.tok(free) or [1]])[0]
-            if scores[best] >= free_score - self.phrase_margin:
-                return self.phrases[best][0], True
+            cands = [p for p, _ in self.phrases]
+            vs = self._video(encs, [t for _, t in self.phrases]) if self.phrases else []
+            for slots in self.templates:
+                text, s = scoring.template_decode(self.model, self.tok, encs, slots, ctc_weight=CTC_WEIGHT)
+                cands.append(text)
+                vs.append(s)
+            best = max(range(len(vs)), key=vs.__getitem__)
+            if vs[best] >= free_vs - self.phrase_margin * len(encs):
+                self.alternatives = [cands[best]] + [a for a in self.alternatives if a != cands[best]][:N_ALTERNATIVES - 1]
+                return cands[best], True
             return free, False
 
+    def decode(self, enc, use_phrases=True):
+        """One take. Returns (text, used_phrase_or_list_item: bool)."""
+        return self.decode_takes([(enc, None)], use_phrases)
+
     def transcribe(self, path, use_phrases=True):
-        return self.decode(self.encode_file(path), use_phrases)
+        """Start a new utterance from one video file."""
+        self.takes = []
+        enc = self.encode_file(path)
+        out = self.decode_takes([(enc, None)], use_phrases)
+        if not self.takes:  # list mode does not need n-best lists
+            self.takes = [(enc, None)]
+        return out
+
+    def again(self, path, use_phrases=True):
+        """Another recording of the SAME utterance: read all takes together."""
+        enc = self.encode_file(path)
+        takes = [(e, nb) for e, nb in self.takes] + [(enc, None)]
+        out = self.decode_takes(takes, use_phrases)
+        self.takes = takes if self.word_list else self.takes
+        return out
+
+    def transcribe_takes(self, paths, use_phrases=True):
+        """Several recordings of the same utterance at once."""
+        text = self.transcribe(paths[0], use_phrases)
+        for p in paths[1:]:
+            text = self.again(p, use_phrases)
+        return text
 
     def __call__(self, path):
         """Free lip reading of a video file, no phrasebook (used by the setup report)."""
-        return self.decode(self.encode_file(path), use_phrases=False)[0]
+        return self.transcribe(path, use_phrases=False)[0]

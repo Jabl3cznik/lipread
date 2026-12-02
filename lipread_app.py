@@ -1,7 +1,9 @@
 """Silent dictation from lip movements.
 
 Press the hotkey (F9 by default), mouth a sentence, press it again.
-The text is typed wherever your cursor is.
+The text is typed wherever your cursor is. Not right? Press F10, mouth the SAME
+thing again, press F10: both takes are read together and the typed text is
+replaced (2 takes: 10.2% -> 7.1% words wrong in tests, 3 takes: 14.0% -> 4.6%).
 
 Based on Chaplin (https://github.com/amanvirparhar/chaplin, MIT license),
 with these changes:
@@ -171,6 +173,7 @@ def make_recognizer(args, phrases=True):
     prof = enrollment.profile_dir(args.user)
     personal = os.path.join(prof, "model.pth")
     book = args.phrases or os.path.join(prof, "phrases.txt")
+    templates = args.templates or os.path.join(prof, "templates.txt")
     contacts = args.contacts or os.path.join(prof, "contacts.txt")
     # the person's own setup recordings are the reference for list mode
     refs = glob.glob(os.path.join(prof, "clips", "*.mp4")) + glob.glob(os.path.join("data", "my_recordings", "*.mp4"))
@@ -178,7 +181,8 @@ def make_recognizer(args, phrases=True):
                       fast=args.fast, mirror=args.mirror, phrase_margin=args.phrase_margin,
                       phrases=book if phrases and os.path.exists(book) else None,
                       contacts=contacts if phrases and os.path.exists(contacts) else None,
-                      word_list=args.list if phrases else None, reference_clips=refs)
+                      word_list=args.list if phrases else None, reference_clips=refs,
+                      templates=templates if phrases and os.path.exists(templates) else None)
 
 
 def enhance(gray):
@@ -277,17 +281,33 @@ class App:
         self.check = FaceCheck()
         self.keyboard = keyboard.Controller()
         self.recording = False
+        self.again_take = False   # the current recording is another take of the last utterance
+        self.last_typed = ""      # what was typed for the last utterance (replaced after an F10 take)
         self.frames = []
         self.jobs = queue.Queue()
         self.busy = 0
         self.tmpdir = tempfile.mkdtemp(prefix="lipread_")
         threading.Thread(target=self._worker, daemon=True).start()
-        self.hotkey = keyboard.GlobalHotKeys({args.hotkey: self.toggle})
+        keys = {args.hotkey: self.toggle}
+        if args.again_key and not args.record:
+            keys[args.again_key] = self.toggle_again
+        self.hotkey = keyboard.GlobalHotKeys(keys)
         self.hotkey.start()
 
     def say(self, text, seconds=2.5):
         print(text)
         self.message, self.message_until = text, time.time() + seconds
+
+    def toggle_again(self):
+        """F10: record another take of the last utterance (or stop that recording)."""
+        if self.enroll:
+            return
+        if not self.recording:
+            if not self.last_typed:
+                self.say("Nothing to repeat yet - use F9 first.")
+                return
+            self.again_take = True
+        self.toggle()
 
     def toggle(self):
         if self.enroll and not self.enroll.started:
@@ -315,7 +335,8 @@ class App:
                 self._save_training_clip(frames)
             else:
                 self.busy += 1
-                self.jobs.put(frames)
+                self.jobs.put((frames, self.again_take))
+            self.again_take = False
 
     def _save_training_clip(self, frames):
         if self.rec_index >= len(self.sentences):
@@ -339,18 +360,32 @@ class App:
     def _worker(self):
         n = 0
         while True:
-            frames = self.jobs.get()
+            frames, again = self.jobs.get()
             try:
                 n += 1
                 path = os.path.join(self.tmpdir, f"clip{n}.mp4")
                 write_clip(retime_to_fps(frames), path)
                 t = time.time()
-                raw, from_book = self.rec.transcribe(path)
+                if again and self.rec.takes:
+                    raw, from_book = self.rec.again(path)
+                else:
+                    raw, from_book = self.rec.transcribe(path)
                 text = raw if from_book else self.cleanup(raw)
                 note = ("  [list]" if self.args.list else "  [phrasebook]") if from_book else ""
-                print(f"RAW: {raw}\nTYPED: {text}{note}   ({time.time() - t:.1f}s)\n")
+                takes = f"  [{len(self.rec.takes)} takes]" if again else ""
+                print(f"RAW: {raw}\nTYPED: {text}{note}{takes}   ({time.time() - t:.1f}s)")
+                alts = [a for a in self.rec.alternatives if a != raw][:4]
+                if alts:
+                    print("  other guesses: " + " | ".join(alts))
+                print()
+                if again and self.last_typed:
+                    from pynput.keyboard import Key
+                    for _ in range(len(self.last_typed)):  # remove the previous reading
+                        self.keyboard.tap(Key.backspace)
+                    self.last_typed = ""
                 if text:
                     self.keyboard.type(text + " ")
+                    self.last_typed = text + " "
                 os.remove(path)
             except Exception as e:
                 print(f"Could not read that clip: {e}")
@@ -364,8 +399,11 @@ class App:
         if not cam.isOpened():
             sys.exit("Could not open the camera. Close other apps using it (Zoom, Teams) and try again.")
         key_name = self.args.hotkey.strip("<>").upper()
+        again_name = (self.args.again_key or "").strip("<>").upper()
         print(f"\nReady. Press {key_name} to start, mouth a sentence, press {key_name} again."
-              "\nClick the camera window and press Q to quit.\n")
+              + (f"\nWrong? Press {again_name}, mouth the same thing again, press {again_name}: "
+                 "both takes are read together and the text is replaced." if again_name else "")
+              + "\nClick the camera window and press Q to quit.\n")
         ok, status, i = False, "", 0
         while True:
             got, frame = cam.read()
@@ -429,6 +467,9 @@ class App:
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--hotkey", default="<f9>", help="pynput hotkey, e.g. <f9>, <alt>, <ctrl>+<alt>+l")
+    ap.add_argument("--again-key", default="<f10>",
+                    help="record another take of the last utterance; all takes are read together and the "
+                         "typed text is replaced (default F10; empty to turn off)")
     ap.add_argument("--camera", type=int, default=0, help="camera number if you have more than one")
     ap.add_argument("--cleanup", action="store_true",
                     help="let an Ollama AI model fix the text (off by default: in tests it did not improve accuracy)")
@@ -440,6 +481,10 @@ def main():
     ap.add_argument("--phrases", metavar="PHRASES.txt",
                     help="phrasebook: your own phrases, one per line, typed exactly when they match "
                          "(default: data/profiles/<user>/phrases.txt if it exists)")
+    ap.add_argument("--templates", metavar="TEMPLATES.txt",
+                    help="sentence patterns, one per line, e.g. {call|text} {Anna|Tom} {now|tonight}; "
+                         "the best-fitting sentence is typed when it matches about as well as the free guess "
+                         "(default: data/profiles/<user>/templates.txt if it exists)")
     ap.add_argument("--contacts", metavar="NAMES.txt",
                     help="names you use (one per line) - recognised more often inside sentences "
                          "(default: data/profiles/<user>/contacts.txt if it exists)")
@@ -456,7 +501,8 @@ def main():
                                       "(default: data/profiles/<user>/model.pth if it exists)")
     ap.add_argument("--record", metavar="SENTENCES.txt",
                     help="recording mode: show each sentence, save clips to data/my_recordings for tuning")
-    ap.add_argument("--file", help="read a video file instead of the camera, print the text and exit")
+    ap.add_argument("--file", nargs="+", help="read video file(s) instead of the camera, print the text and exit; "
+                                              "several files = several takes of the same utterance, read together")
     args = ap.parse_args()
 
     os.chdir(HERE)
@@ -469,8 +515,11 @@ def main():
         print(enrollment.make_report(args.user, make_recognizer(args, phrases=False)))
         return
     if args.file:
-        text, from_book = make_recognizer(args).transcribe(args.file)
+        rec = make_recognizer(args)
+        text, from_book = rec.transcribe_takes(args.file)
         print(text + ("  [phrasebook]" if from_book else ""))
+        if rec.alternatives[1:]:
+            print("other guesses: " + " | ".join(rec.alternatives[1:]))
         return
     App(args).run()
 

@@ -1,0 +1,13 @@
+# Sentence patterns: one per line. Lines starting with # are ignored.
+# Copy this file to data\profiles\<your name>\templates.txt and change it.
+# {a|b|c} = one of these options; other words are fixed.
+# When the best sentence of a pattern fits your lips about as well as the free
+# guess, it is typed exactly. Patterns narrow down what the lip reader has to
+# tell apart, so they are much more accurate than free dictation
+# (GRID test sentences: 101% words wrong free, 20% with the pattern, untuned).
+I would like {a glass of water|a cup of tea|a coffee|something to eat}
+Can you {help me|call me|wait for me|open the door} please
+{Call|Text|Email} {Anna|Tom|my mother|the doctor} {now|later|tonight|tomorrow}
+I am {tired|hungry|cold|in pain|feeling fine}
+Please {turn on|turn off} the {light|television|radio|heating}
+The meeting is at {one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve} {o'clock|thirty}
