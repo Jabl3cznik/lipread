@@ -3,7 +3,8 @@
 Options (all measured in tests, see README):
   weights   - a personal model made by tools/personalize.py
   fast      - smaller beam search: ~2.7x faster, ~2 points less accurate
-  mirror    - also read the mirrored video and average (small accuracy gain)
+  mirror    - also read the mirrored video and average (off by default: on 238
+              clips 32.6% -> 32.1%, 13 better / 12 worse - within noise)
   phrases   - a phrasebook: if one of the person's own phrases fits the lips
               about as well as the free guess, type the phrase exactly
 """
@@ -22,7 +23,7 @@ PHRASE_MARGIN = 6.0
 
 
 class Recognizer:
-    def __init__(self, weights=None, fast=False, mirror=True, phrases=None, device=None):
+    def __init__(self, weights=None, fast=False, mirror=False, phrases=None, device=None):
         from pipelines.pipeline import InferencePipeline
         from pipelines.model import get_beam_search_decoder
         self.device = device or torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
