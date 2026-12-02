@@ -21,7 +21,10 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
 2. Click into the program you want to type in (Notepad, Word, a browser...).
 3. Press **F9**, mouth a sentence slowly and clearly, press **F9** again.
 4. A second or two later the text is typed at your cursor.
-5. To quit: click the camera window and press **Q**.
+5. **Not right? Press F10, mouth the same thing again, press F10.** Both takes are
+   read together and the typed text is replaced. You can do it again for a third
+   take. This is the biggest accuracy gain for one sentence (see results).
+6. To quit: click the camera window and press **Q**.
 
 The black window shows `RAW` (what the lip reader saw) and `TYPED` (what was
 typed). Options, added after `lipread_app.py` (or after `START.bat`):
@@ -34,7 +37,9 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | `--user Anna` | use Anna's profile (her setup recordings and tuned model) |
 | `--enhance` | contrast boost for dim rooms |
 | `--camera 1` | use your second camera |
-| `--file clip.mp4` | read a video file and print the text |
+| `--file a.mp4 [b.mp4 ...]` | read video file(s) and print the text; several files = takes of the same sentence, read together |
+| `--again-key "<f11>"` | another key for "read again" (default F10) |
+| `--templates my_patterns.txt` | sentence patterns like `{call\|text} {Anna\|Tom} {now\|tonight}` (see below) |
 | `--phrases my_phrases.txt` | phrasebook (see below) |
 | `--phrase-margin 15` | use phrases more readily (default 10; lower it if wrong phrases appear) |
 | `--contacts names.txt` | names you use; recognised more often inside sentences (default: `data\profiles\<name>\contacts.txt`) |
@@ -49,6 +54,21 @@ about as well as the free guess, it is typed exactly as you wrote it,
 punctuation included; anything else is still dictated normally. In tests,
 93-98% of the phrases it chose were exactly right. This is especially useful
 for people who cannot use their voice.
+
+## Sentence patterns (templates)
+
+Put sentences you say in many variations in `data\profiles\<name>\templates.txt`
+(start from `tools\templates_example.txt`), one pattern per line:
+
+```
+I would like {a glass of water|a cup of tea|a coffee}
+{Call|Text} {Anna|Tom|my mother} {now|later|tonight}
+```
+
+The lip reader then only has to choose between the options instead of all of
+English, which is far more accurate (see results). When the best sentence of a
+pattern fits about as well as the free guess it is typed exactly; anything else
+is still dictated normally.
 
 ## Tips for good results
 

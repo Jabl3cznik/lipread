@@ -1,7 +1,7 @@
 """Phrasebook (open-set) experiments for long statements.
 
   python tools/bench/phrasebook.py matrix <cache_dir> <nbest.json> <distractors.txt> <out.npz>
-  python tools/bench/phrasebook.py eval   <out.npz> <nbest.json>
+  python tools/bench/phrasebook.py eval   <out.npz> <nbest.json> [fused.json from fusion.py --save]
 
 matrix: video score (0.9*decoder + 0.1*CTC) of every candidate phrase on every clip,
         plus the language-model score of every phrase.
@@ -27,7 +27,7 @@ def key(s):
     return " ".join(norm(s))
 
 
-def matrix(cache, nbest, distractors, out):
+def matrix(cache, nbest, distractors, out, weights=None):
     torch.set_num_threads(4)
     d = json.load(open(nbest))
     ids = sorted(d)
@@ -36,7 +36,7 @@ def matrix(cache, nbest, distractors, out):
     dis = [l.strip() for l in open(distractors) if l.strip() and not l.startswith("#")]
     dis = list(dict.fromkeys(x for x in dis if key(x) not in seen))
     phrases = test + dis
-    m = Models(beam=1)
+    m = Models(beam=1, weights=weights)
     toks = [m.tok(p) for p in phrases]
     lm = np.array(m.score(torch.zeros(1, 1, 768), toks, parts=("lm",))["lm"], np.float32)
     vis = np.zeros((len(ids), len(phrases)), np.float32)
@@ -50,7 +50,7 @@ def matrix(cache, nbest, distractors, out):
     np.savez_compressed(out, ids=np.array(ids), phrases=np.array(phrases), n_test=len(test), lm=lm, vis=vis)
 
 
-def evaluate(npz, nbest, verbose=True):
+def evaluate(npz, nbest, verbose=True, fused=None):
     z = np.load(npz)
     d = json.load(open(nbest))
     ids, phrases, vis, lm = list(z["ids"]), list(z["phrases"]), z["vis"], z["lm"]
@@ -63,13 +63,6 @@ def evaluate(npz, nbest, verbose=True):
     free_lm = np.array([h["lm"] for h in free])
     words = np.array([len(norm(r)) for r in refs])
     free_err = np.array([edit_distance(norm(r), norm(h["text"])) for r, h in zip(refs, free)])
-    phrase_err = {}
-
-    def perr(i, p):
-        if (i, p) not in phrase_err:
-            phrase_err[(i, p)] = edit_distance(norm(refs[i]), norm(phrases[p]))
-        return phrase_err[(i, p)]
-
     # magnet reference: mean score of each phrase on the same speaker's clips of OTHER sentences
     ref = np.zeros_like(vis)
     for i in range(len(ids)):
@@ -77,6 +70,31 @@ def evaluate(npz, nbest, verbose=True):
         other = vis[mask]
         same = truth[mask][:, None] == np.arange(len(phrases))[None]
         ref[i] = np.nanmean(np.where(same, np.nan, other), 0)
+    ntakes = np.ones(len(ids))
+    if fused:  # one unit per sentence: all its takes read together
+        f = json.load(open(fused))
+        pos = {c: i for i, c in enumerate(ids)}
+        units = [[pos[c] for c in u["takes"] if c in pos] for u in f.values()]
+        keep = [k for k, u in enumerate(units) if u]
+        fl = [list(f.values())[k] for k in keep]
+        units = [units[k] for k in keep]
+        vis = np.stack([vis[u].sum(0) for u in units])
+        ref = np.stack([ref[u].sum(0) for u in units])
+        truth = np.array([truth[u[0]] for u in units])
+        refs = [refs[u[0]] for u in units]
+        words = np.array([len(norm(r)) for r in refs])
+        free_vis = np.array([u["vis"] for u in fl])
+        free_lm = np.array([u["lm"] for u in fl])
+        free_err = np.array([edit_distance(norm(r), norm(u["text"])) for r, u in zip(refs, fl)])
+        ntakes = np.array([len(u) for u in units], float)
+        ids = [str(k) for k in range(len(units))]
+        print(f"fused mode: {len(units)} sentences, {int(ntakes.sum())} takes")
+    phrase_err = {}
+
+    def perr(i, p):
+        if (i, p) not in phrase_err:
+            phrase_err[(i, p)] = edit_distance(norm(refs[i]), norm(phrases[p]))
+        return phrase_err[(i, p)]
 
     def run(book, rule, p1, p2):
         """returns (errors, words, phrases typed, phrases typed right)"""
@@ -86,9 +104,9 @@ def evaluate(npz, nbest, verbose=True):
             s = vis[i, b] - (p2 * ref[i, b] if rule == "R1" else 0)
             j = b[int(np.argmax(s))]
             if rule == "R0":
-                use = vis[i, j] >= free_vis[i] - p1
+                use = vis[i, j] >= free_vis[i] - p1 * ntakes[i]
             else:
-                use = vis[i, j] + p1 >= free_vis[i] + 0.3 * free_lm[i]
+                use = vis[i, j] + p1 * ntakes[i] >= free_vis[i] + 0.3 * free_lm[i]
             if use:
                 typed += 1
                 er = perr(i, j)
@@ -134,6 +152,6 @@ def evaluate(npz, nbest, verbose=True):
 
 if __name__ == "__main__":
     if sys.argv[1] == "matrix":
-        matrix(*sys.argv[2:6])
+        matrix(*sys.argv[2:7])
     else:
-        evaluate(sys.argv[2], sys.argv[3])
+        evaluate(sys.argv[2], sys.argv[3], fused=sys.argv[4] if len(sys.argv) > 4 else None)

@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import Models, norm, edit_distance  # noqa: E402
 
 
-def fuse(m, encs, nbests, ctc=0.1, lm=0.3, lm_per_take=False, topn=40):
+def fuse(m, encs, nbests, ctc=0.1, lm=0.3, lm_per_take=False, topn=40, return_scores=False):
     cands = list(dict.fromkeys(h["text"] for nb in nbests for h in nb[:topn]))
     toks = [m.tok(c) or [1] for c in cands]
     tot = [0.0] * len(cands)
@@ -27,8 +27,12 @@ def fuse(m, encs, nbests, ctc=0.1, lm=0.3, lm_per_take=False, topn=40):
         tot = [t + (1 - ctc) * a + ctc * b for t, a, b in zip(tot, s["decoder"], s["ctc"])]
     lms = m.score(torch.zeros(1, 1, 768), toks, parts=("lm",))["lm"]
     k = len(encs) if lm_per_take else 1
+    vis = list(tot)
     tot = [t + k * lm * l for t, l in zip(tot, lms)]
-    return cands[max(range(len(cands)), key=tot.__getitem__)]
+    b = max(range(len(cands)), key=tot.__getitem__)
+    if return_scores:
+        return cands[b], vis[b], lms[b]
+    return cands[b]
 
 
 def main():
@@ -37,9 +41,11 @@ def main():
     ap.add_argument("nbest")
     ap.add_argument("--lm", type=float, default=0.3)
     ap.add_argument("--ctc", type=float, default=0.1)
+    ap.add_argument("--weights")
+    ap.add_argument("--save", help="save the fused readings of all takes of each sentence (json)")
     args = ap.parse_args()
     torch.set_num_threads(4)
-    m = Models(beam=1)
+    m = Models(beam=1, weights=args.weights)
     d = json.load(open(args.nbest))
     groups = defaultdict(list)
     for cid, r in d.items():
@@ -68,6 +74,14 @@ def main():
             single_n += 1
         if words:
             print(f"{name}: {single_n} sentences, single take {100 * single_e / words:.1f}% -> fused {100 * fused_e / words:.1f}%")
+
+    if args.save:
+        out = {}
+        for ref, v in groups.items():
+            text, vis, lms = fuse(m, [enc[c] for c in v], [d[c]["nbest"] for c in v], args.ctc, args.lm,
+                                  return_scores=True)
+            out[ref] = {"takes": v, "ref": d[v[0]]["ref"], "text": text, "vis": vis, "lm": lms}
+        json.dump(out, open(args.save, "w"), indent=1)
 
 
 if __name__ == "__main__":
