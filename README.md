@@ -204,8 +204,10 @@ free dictation of new sentences (best: 18.7%, person A) or for person B
 Also tried without gain: an everyday-speech language model (Tatoeba, 914k
 sentences; untuned 32.6% -> 31.4%, nothing measurable after tuning; tool:
 `tools/tune_lm.py`), AI-as-scorer re-ranking of the top-10 guesses (fresh
-clips 28.6% -> ~28.2%), and tuning on both people together (A 19.6%, B 40.7%,
-both worse than tuning alone).
+clips 28.6% -> ~28.2%), tuning on both people together (A 19.6%, B 40.7%,
+both worse than tuning alone), and tuning with 4 varied copies of each clip
+(speed, mirror, shift, brightness; `--copies 4`) plus averaging the best rounds
+(A 22.2%, B 41.4% - worse, although the check-clip loss looked better).
 
 ## Changes compared to Chaplin
 

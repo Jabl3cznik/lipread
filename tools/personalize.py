@@ -307,7 +307,8 @@ def main():
         p.add_argument("--spm", default="benchmarks/spm/unigram5000.model", help="tokenizer (downloaded by download_models.py)")
         p.add_argument("--blocks", type=int, default=3, help="how many of the last encoder blocks to tune")
         p.add_argument("--copies", type=int, default=0,
-                       help="add N varied copies of each training clip (speed, mirror, shift, brightness)")
+                       help="add N varied copies of each training clip (speed, mirror, shift, brightness); "
+                            "not recommended: made fresh-sentence results worse in tests")
         p.add_argument("--average", type=int, default=1, help="average the best K training rounds")
         p.add_argument("--augment", action="store_true", help="randomly blank short stretches during training (not recommended: made results worse in tests)")
     p = sub.add_parser("evaluate"); p.add_argument("cache_dir"); p.add_argument("ids"); p.add_argument("--weights")
