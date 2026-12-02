@@ -77,9 +77,9 @@ def main():
     eos = n_vocab - 1
     lines = [l.strip() for l in open(a.sentences, encoding="utf-8") if l.strip()]
     random.Random(0).shuffle(lines)
-    dev = [s for s in (tok(l) for l in lines[:2000]) if s]
+    dev = [s for s in (tok(l) for l in lines[:500]) if s]
     need = a.steps * a.batch
-    train = [s for s in (tok(l) for l in lines[2000:2000 + need]) if 0 < len(s) <= 40]
+    train = [s for s in (tok(l) for l in lines[500:500 + need]) if 0 < len(s) <= 40]
     print(f"train sentences: {len(train)}, dev: {len(dev)}")
     print(f"dev perplexity before: {perplexity(lm, dev, eos):.1f}", flush=True)
     opt = torch.optim.AdamW(lm.parameters(), lr=a.lr, weight_decay=0.0)
