@@ -21,7 +21,7 @@ dist/
 build/
 
 # Data / models (keep large files out of git)
-data/
+/data/
 *.mp4
 *.avi
 *.pt

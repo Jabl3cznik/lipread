@@ -1,0 +1,131 @@
+"""Scoring helpers shared by the app (recognizer.py) and the benchmark tools.
+
+All scores are log-probabilities (higher = better). A "take" is one recording of
+an utterance; most functions accept several takes of the same utterance and add
+up their evidence (multi-take fusion).
+"""
+import torch
+
+
+def ctc_scores(lp, token_lists):
+    """CTC log-likelihood of many token sequences for one clip.
+    lp: (T, V) CTC log-probs. Gathers only the needed columns, so 100k short
+    sequences take about a second."""
+    B, L = len(token_lists), max(max(len(t) for t in token_lists), 1)
+    S = 2 * L + 1
+    ext = torch.zeros(B, S, dtype=torch.long)  # blank (0) between tokens
+    lens = torch.tensor([2 * max(len(t), 1) + 1 for t in token_lists])
+    for i, t in enumerate(token_lists):
+        t = t or [1]
+        ext[i, 1:2 * len(t):2] = torch.tensor(t, dtype=torch.long)
+    em = lp[:, ext]  # T,B,S
+    skip = torch.zeros(B, S, dtype=torch.bool)
+    skip[:, 2:] = (ext[:, 2:] != 0) & (ext[:, 2:] != ext[:, :-2])
+    neg = torch.tensor(-1e30)
+    a = torch.full((B, S), -1e30)
+    a[:, 0] = em[0, :, 0]
+    a[:, 1] = em[0, :, 1]
+    for t in range(1, lp.size(0)):
+        a1 = torch.cat([torch.full((B, 1), -1e30), a[:, :-1]], 1)
+        a2 = torch.where(skip, torch.cat([torch.full((B, 2), -1e30), a[:, :-2]], 1), neg)
+        a = torch.logsumexp(torch.stack([a, a1, a2]), 0) + em[t]
+    last = a.gather(1, (lens - 1).unsqueeze(1)).squeeze(1)
+    prev = a.gather(1, (lens - 2).unsqueeze(1)).squeeze(1)
+    return torch.logaddexp(last, prev)
+
+
+@torch.no_grad()
+def decoder_scores(model, enc, token_lists, batch=256):
+    """Attention-decoder log-probability of each complete token sequence (with <eos>)."""
+    from espnet.nets.pytorch_backend.transformer.mask import target_mask
+    eos = model.odim - 1
+    if enc.dim() == 2:
+        enc = enc.unsqueeze(0)
+    out = []
+    for s in range(0, len(token_lists), batch):
+        chunk = [t or [1] for t in token_lists[s:s + batch]]
+        B, L = len(chunk), max(len(t) for t in chunk) + 1
+        ys = torch.full((B, L), eos, dtype=torch.long)
+        tgt = torch.full((B, L), -1, dtype=torch.long)
+        for i, t in enumerate(chunk):
+            ys[i, 1:len(t) + 1] = torch.tensor(t, dtype=torch.long)
+            tgt[i, :len(t)] = torch.tensor(t, dtype=torch.long)
+            tgt[i, len(t)] = eos
+        pred, _ = model.decoder(ys, target_mask(ys, -1), enc.expand(B, -1, -1), None)
+        lp = torch.log_softmax(pred, -1).gather(-1, tgt.clamp(min=0).unsqueeze(-1)).squeeze(-1)
+        out += (lp * (tgt >= 0)).sum(1).tolist()
+    return out
+
+
+@torch.no_grad()
+def lm_scores(lm, token_lists, eos, batch=256):
+    """Language-model log-probability of each complete token sequence."""
+    out = []
+    for s in range(0, len(token_lists), batch):
+        chunk = [t or [1] for t in token_lists[s:s + batch]]
+        B, L = len(chunk), max(len(t) for t in chunk) + 1
+        x = torch.zeros(B, L, dtype=torch.long)
+        tgt = torch.full((B, L), -1, dtype=torch.long)
+        for i, t in enumerate(chunk):
+            x[i, 0] = eos
+            x[i, 1:len(t) + 1] = torch.tensor(t, dtype=torch.long)
+            tgt[i, :len(t)] = torch.tensor(t, dtype=torch.long)
+            tgt[i, len(t)] = eos
+        h, _ = lm.encoder(lm.embed(x), lm._target_mask(x))
+        lp = torch.log_softmax(lm.decoder(h), -1).gather(-1, tgt.clamp(min=0).unsqueeze(-1)).squeeze(-1)
+        out += (lp * (tgt >= 0)).sum(1).tolist()
+    return out
+
+
+@torch.no_grad()
+def video_scores(model, encs, token_lists, ctc_weight=0.1):
+    """(1-c)*decoder + c*CTC, added up over all takes in `encs`."""
+    tot = [0.0] * len(token_lists)
+    for enc in encs:
+        enc2 = enc if enc.dim() == 2 else enc[0]
+        dec = decoder_scores(model, enc2, token_lists)
+        ctc = ctc_scores(model.ctc.log_softmax(enc2.unsqueeze(0))[0], token_lists).tolist()
+        tot = [t + (1 - ctc_weight) * a + ctc_weight * b for t, a, b in zip(tot, dec, ctc)]
+    return tot
+
+
+@torch.no_grad()
+def template_decode(model, tok, encs, slots, k=20, ctc_weight=0.1):
+    """Best sentence of the form <slot 1> <slot 2> ..., each slot a list of options.
+    Slot-by-slot beam search on the decoder score of the prefix (summed over takes),
+    then full rescoring of the final candidates. Returns (text, video score)."""
+    from espnet.nets.pytorch_backend.transformer.mask import target_mask
+    eos = model.odim - 1
+    encs = [e.unsqueeze(0) if e.dim() == 2 else e for e in encs]
+    beams = [""]
+    for opts in slots:
+        cand = list(dict.fromkeys((b + " " + o).strip() for b in beams for o in opts))
+        toks = [tok(c) for c in cand]
+        keep = [i for i, t in enumerate(toks) if t]
+        cand, toks = [cand[i] for i in keep], [toks[i] for i in keep]
+        B, L = len(cand), max(len(t) for t in toks)
+        ys = torch.full((B, L), eos, dtype=torch.long)
+        for i, t in enumerate(toks):
+            ys[i, 1:len(t)] = torch.tensor(t[:-1], dtype=torch.long)
+        sc = torch.zeros(B)
+        for enc in encs:
+            pred, _ = model.decoder(ys, target_mask(ys, -1), enc.expand(B, -1, -1), None)
+            lp = torch.log_softmax(pred, -1)
+            for i, t in enumerate(toks):
+                sc[i] += lp[i, torch.arange(len(t)), torch.tensor(t)].sum()
+        beams = [cand[i] for i in torch.argsort(-sc)[:k].tolist()]
+    vs = video_scores(model, encs, [tok(b) for b in beams], ctc_weight)
+    best = max(range(len(beams)), key=vs.__getitem__)
+    return beams[best], vs[best]
+
+
+def parse_template(line):
+    """'{call|text} {Anna|Tom} now' -> [['call', 'text'], ['Anna', 'Tom'], ['now']]"""
+    import re
+    slots = []
+    for m in re.finditer(r"\{([^}]*)\}|([^\s{}]+)", line):
+        if m.group(1) is not None:
+            slots.append([o.strip() for o in m.group(1).split("|") if o.strip()])
+        else:
+            slots.append([m.group(2)])
+    return [s for s in slots if s]
