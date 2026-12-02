@@ -106,7 +106,7 @@ def video_variant(video, rng):
     dx, dy = rng.randint(-4, 4), rng.randint(-4, 4)  # camera shift
     if dx or dy:
         H, W = v.shape[-2:]
-        p = F.pad(v.unsqueeze(0), (4, 4, 4, 4), mode="replicate").squeeze(0)
+        p = F.pad(v, (4, 4, 4, 4), mode="replicate")
         v = p[..., 4 + dy:4 + dy + H, 4 + dx:4 + dx + W]
     a, b = rng.uniform(0.85, 1.15), rng.uniform(-0.2, 0.2)  # contrast, brightness
     return (v * a + b).contiguous()
