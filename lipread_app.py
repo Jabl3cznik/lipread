@@ -171,7 +171,7 @@ def make_recognizer(args, phrases=True):
     personal = os.path.join(prof, "model.pth")
     book = args.phrases or os.path.join(prof, "phrases.txt")
     return Recognizer(weights=args.weights or (personal if os.path.exists(personal) else None),
-                      fast=args.fast, mirror=args.mirror,
+                      fast=args.fast, mirror=args.mirror, phrase_margin=args.phrase_margin,
                       phrases=book if phrases and os.path.exists(book) else None)
 
 
@@ -434,6 +434,9 @@ def main():
     ap.add_argument("--phrases", metavar="PHRASES.txt",
                     help="phrasebook: your own phrases, one per line, typed exactly when they match "
                          "(default: data/profiles/<user>/phrases.txt if it exists)")
+    ap.add_argument("--phrase-margin", type=float, default=10.0,
+                    help="how readily a phrase is used: higher = more often (default 10; "
+                         "try 15 if your phrases are almost always right, 6 if wrong phrases appear)")
     ap.add_argument("--user", default="default", help="whose profile to use (each person records their own setup)")
     ap.add_argument("--setup", action="store_true", help="run (or continue) the sound setup now")
     ap.add_argument("--skip-setup", action="store_true", help="do not show the first-time sound setup")
