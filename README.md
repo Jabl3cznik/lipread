@@ -51,9 +51,12 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 Put the things you say often in `data\profiles\<name>\phrases.txt`, one per
 line (start from `tools\phrases_example.txt`). When one of them fits your lips
 about as well as the free guess, it is typed exactly as you wrote it,
-punctuation included; anything else is still dictated normally. In tests,
-93-98% of the phrases it chose were exactly right. This is especially useful
-for people who cannot use their voice.
+punctuation included; anything else is still dictated normally. Once the
+first-time setup is recorded, those recordings are used to check which phrases
+"fit everything" (see the magnet correction below), which makes the phrasebook
+much more reliable: with all of what you say in the book, 3.7% of words were
+wrong (100% of the phrases typed were exactly right); with three quarters,
+11.5%. This is especially useful for people who cannot use their voice.
 
 ## Sentence patterns (templates)
 
@@ -119,7 +122,7 @@ Tuning the model on your own recordings is the biggest accuracy gain we found
    Each sentence appears at the bottom of the camera window. Press F9, mouth it,
    press F9, and the next one appears. Clips are saved to `data\my_recordings`.
    You can stop with Q and continue later; it remembers where you were.
-2. **Tune** (needs about 8 GB of free memory; takes roughly 10-30 minutes on a laptop):
+2. **Tune** (needs about 6 GB of free memory; takes roughly 10-30 minutes on a laptop):
    ```
    .venv\Scripts\python.exe tools\personalize.py prepare data\my_recordings\manifest.tsv data\cache
    ```
@@ -132,9 +135,79 @@ Tuning the model on your own recordings is the biggest accuracy gain we found
 
 ## Test results
 
-Measured in this repository's development session on public webcam recordings
-(`eschmechel/stormhacks-lipread-recordings` on Hugging Face, 3 sessions, 2 people)
-and GRID. "WER" = share of words wrong; lower is better.
+Measured in this repository's development sessions on public webcam recordings
+(`eschmechel/stormhacks-lipread-recordings` on Hugging Face, 3 sessions, 2 people),
+GRID (`bekalemu/grid-corpus-compressed`, speaker s10) and Confusable-100.
+"WER" = share of words wrong; lower is better. All tests can be re-run with the
+tools in `tools/bench/` (see "Re-running the tests" at the end of this section).
+
+### What gets long statements under 5% words wrong, and single words to double
+
+No lip reader reads *new, unpredictable* sentences with 5% errors: the best
+published systems make 12-19% errors on their own test sets, and this app makes
+32% on webcam clips (19% after personal tuning). What works is giving the lip
+reader **more evidence** (a second take) and **fewer things to tell apart**
+(phrasebook, sentence patterns, word lists), and tuning it to the person.
+
+**Long statements** (4-10 word sentences):
+
+| Setup | WER |
+|---|---|
+| Free dictation, one take, untuned (238 webcam clips) | 31.9% |
+| ... tuning the search weights / subtracting the decoder's internal language model | 32.0% (no gain) |
+| **Two takes of the same sentence (F10)**, same person, 23 sentences | 10.2% -> **7.1%** |
+| Three takes (two people), 24 sentences | 14.0% -> **4.6%** |
+| Person A tuned + two takes, 23 sentences not used for tuning | 15.4% (one take) -> **6.3%** |
+| Phrasebook, new decision rule, all of what is said in the book, untuned, 238 clips | 13.7% (old rule) -> **3.7%** |
+| Person A tuned + two takes + phrasebook holding 25% / 50% / 75% / 100% of what is said | **4.7% / 3.4% / 1.3% / 0.0%** |
+| GRID sentences ("bin blue at f two now"): free / with the sentence pattern / pattern + tuned | 101% / 17.3% / **10.7%** |
+
+So **5% or fewer words wrong in long statements is reached** when the person is
+tuned and repeats the sentence once (F10) and at least a quarter of what they say
+is in their phrasebook - or, untuned, when everything said is in the phrasebook.
+With the GRID pattern, the remaining errors are almost all in two slots that are
+nearly invisible on the lips (at / by / in / with: 23%, the letter: 35%); the
+other four slots are 0-2% wrong.
+
+Phrasebook decision rule (all 238 clips, untuned, 5 random phrasebooks per share,
+settings chosen on 2 books and tested on 3 others):
+
+| Share of what is said in the phrasebook | 0% | 25% | 50% | 75% | 100% |
+|---|---|---|---|---|---|
+| Old rule (fixed margin) | 35.4% | 30.6% | 24.1% | 19.5% | 13.7% |
+| **New rule** (magnet-corrected, language-model aware) | 33.7% | 25.3% | 17.5% | 11.5% | **3.7%** |
+| New rule: phrases typed that were exactly right | - | 71% | 86% | 94% | 100% |
+
+**Single words and look-alike words** (GRID speaker s10, words cut from 400
+sentences not used for tuning, 2,400 recordings; +-2 points for 51 words, +-5 for letters):
+
+| Setup | 51 GRID words | 25 letters (b/d/e/g/p/t/v/z...) |
+|---|---|---|
+| One take, choose from the list | 32% | 9% |
+| + magnet correction (the current `--list`) | 41% | 37% |
+| + 3 takes (F10 twice), untuned | 57% | 46% |
+| Tuned on 200 of the person's sentences, one take | 51% | 42% |
+| **Tuned + 2 takes** | **61%** | **51%** |
+| **Tuned + 3 takes** | **65%** (2.0x the plain list) | 50% (5.6x the plain list) |
+
+Doubling is reached against the plain list (32% -> 65%, letters 9% -> 51%);
+against `--list` with the magnet correction it is 1.6x (41% -> 65%) and 1.4x for
+letters (37% -> 51%).
+
+**Why single words cannot get much better without a list or repeats.** Several
+sounds look identical on the lips (p/b/m, t/d/n/s/z, k/g/ng/h). Using the CMU
+pronouncing dictionary: in Confusable-100 only 74 of the 100 words have a
+distinct lip pattern, so even a perfect lip reader choosing from that list
+would be right at most ~74% of the time. Without a list (any English word), a
+perfect lip reader that always picks the most common word with that lip pattern
+would get only **43%** ("bad", "ban", "bat" all look like the more common "man").
+The current free recognition gets 19%. Scoring a 100,000-word vocabulary with a
+word-frequency prior did not beat it (18%).
+
+Tried for single words without gain: test-time variants of the video (mirror,
+3-pixel shifts, 0.9x/1.1x speed) averaged, trimming the clip to the moving part,
+other CTC weights. Averaging views of the *same* recording adds no information;
+a second *recording* does.
 
 | Test | WER |
 |---|---|
@@ -272,6 +345,19 @@ e.g. "Jerry Seinfeld", "Martin Luther King", "Hamilton and Madison"):
 Single names said on their own (June, Kent) were both missed. Typical name
 errors: Kennedy -> "Canada", Chuck -> "John", Madison -> "medicine".
 
+### Re-running the tests
+
+```
+python tools/bench/prepare.py data/bench/webcam.tsv data/cache/base      # mouth crops + encoder output
+python tools/bench/decode.py data/cache/base all data/bench/nbest.json    # n-best lists
+python tools/bench/sentences.py report data/bench/nbest.json              # WER, oracle, error types
+python tools/bench/fusion.py data/cache/base data/bench/nbest.json        # several takes
+python tools/bench/phrasebook.py matrix ... ; python tools/bench/phrasebook.py eval ...
+python tools/bench/listmode.py scores ... ; python tools/bench/grid_words.py scores ...
+```
+
+Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<text>`.
+
 ## Changes compared to Chaplin
 
 | Problem in Chaplin | Fix here |
@@ -282,6 +368,9 @@ errors: Kennedy -> "Canada", Chuck -> "John", Madison -> "medicine".
 | No help with lighting or camera position | live check: dark, too far, turned away |
 | Needs Ollama + a 2.5 GB AI model for text cleanup | cleanup is optional; it did not improve accuracy in tests |
 | Alt opens the menu bar in many Windows programs | default hotkey is F9 |
+| One reading per utterance; a wrong reading can only be retyped | F10 reads another take of the same utterance together with the first and replaces the text |
+| (this repo) `pipelines/data/` was missing from git because `.gitignore` had `data/` | restored; the ignore rule is now `/data/` |
+| (this repo) tuning cached a 30 MB table per clip and needed ~11 GB of memory | only the needed part is kept: ~0.5 MB per clip, 5.5 GB peak |
 
 ## Licenses
 

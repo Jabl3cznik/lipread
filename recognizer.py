@@ -37,6 +37,14 @@ SPM = os.path.join("benchmarks", "spm", "unigram5000.model")
 PHRASE_MARGIN = 10.0
 CONTACT_BONUS = 4.0   # tested 2/4/8: 4 balances names found vs names wrongly inserted
 MAGNET = 1.0          # strength of the 'magnet word' correction in list mode
+# Phrasebook decision with reference clips (rule "R1", tests in tools/bench/phrasebook.py):
+# pick the phrase with the best magnet-corrected score, use it if its video score
+# + PHRASE_BONUS (per take) beats the free guess's video score + LM_WEIGHT * its
+# language-model score. All 238 webcam clips, untuned model, 100% / 75% / 50% of
+# the sentences in the phrasebook: old rule 13.7% / 19.5% / 24.1% WER,
+# this rule 3.7% / 11.5% / 17.5% (phrases typed exactly right: 100% / 94% / 86%).
+PHRASE_BONUS = 6.0
+PHRASE_MAGNET = 1.0
 CTC_WEIGHT = 0.1
 LM_WEIGHT = 0.3
 N_ALTERNATIVES = 5
@@ -46,6 +54,7 @@ class Recognizer:
     def __init__(self, weights=None, fast=False, mirror=False, phrases=None, device=None,
                  phrase_margin=PHRASE_MARGIN, contacts=None, word_list=None, reference_clips=(),
                  templates=None):
+        self.reference_clips = sorted(reference_clips)
         from pipelines.pipeline import InferencePipeline
         from pipelines.model import get_beam_search_decoder
         self.device = device or torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -67,7 +76,7 @@ class Recognizer:
         self.phrase_margin = phrase_margin
         self.weights = weights
         self._tok = None
-        self.phrases = []
+        self.phrases, self.phrase_ref = [], None
         if phrases:
             self.load_phrases(phrases)
         self.templates = []
@@ -107,38 +116,53 @@ class Recognizer:
         self.phrases = [(p, self.tok(p)) for p in self._lines(path)]
         self.phrases = [(p, t) for p, t in self.phrases if t]
         print(f"Phrasebook: {len(self.phrases)} phrases from {path}")
+        self.phrase_path = path
+
+    def _phrase_reference(self):
+        if self.phrase_ref is None and self.phrases and self.reference_clips:
+            self.phrase_ref = self._reference(self.phrase_path, self.phrases, self.reference_clips) or []
+        return self.phrase_ref or None
 
     def load_templates(self, path):
         self.templates = [scoring.parse_template(l) for l in self._lines(path)]
         self.templates = [t for t in self.templates if t]
         print(f"Templates: {len(self.templates)} sentence patterns from {path}")
 
-    # -- list mode -------------------------------------------------------
-    def load_word_list(self, path, reference_clips=()):
-        self.word_list = [(w, self.tok(w)) for w in self._lines(path)]
-        self.word_list = [(w, t) for w, t in self.word_list if t]
-        print(f"List mode: {len(self.word_list)} items from {path}")
-        refs = sorted(reference_clips)
+    # -- 'magnet' reference ---------------------------------------------------
+    def _reference(self, path, items, refs):
+        """Average video score of each item (text, tokens) over the person's reference
+        clips. Some items fit almost any mouth movement; subtracting this average
+        stops them from winning too often. Cached next to `path`."""
+        refs = sorted(refs)
         if not refs:
-            print("  (no reference clips yet - record the setup for the 'magnet word' correction)")
-            return
-        key = hashlib.sha1(json.dumps([[w for w, _ in self.word_list], refs, str(self.weights)]).encode()).hexdigest()[:12]
+            return None
+        key = hashlib.sha1(json.dumps([[w for w, _ in items], refs, str(self.weights)]).encode()).hexdigest()[:12]
         cache = os.path.splitext(path)[0] + f".reference-{key}.json"
         if os.path.exists(cache):
-            self.word_ref = json.load(open(cache))
-            return
-        print(f"  computing the magnet-word correction from {len(refs)} reference clips (once)...")
-        sums, n = [0.0] * len(self.word_list), 0
+            return json.load(open(cache))
+        print(f"  computing the 'magnet' correction from {len(refs)} reference clips (once)...")
+        sums, n = [0.0] * len(items), 0
         for clip in refs:
             try:
                 enc = self.encode_file(clip)
             except Exception:
                 continue
-            sums = [a + b for a, b in zip(sums, self._video([enc], [t for _, t in self.word_list]))]
+            sums = [a + b for a, b in zip(sums, self._video([enc], [t for _, t in items]))]
             n += 1
-        if n:
-            self.word_ref = [x / n for x in sums]
-            json.dump(self.word_ref, open(cache, "w"))
+        if not n:
+            return None
+        ref = [x / n for x in sums]
+        json.dump(ref, open(cache, "w"))
+        return ref
+
+    # -- list mode -------------------------------------------------------
+    def load_word_list(self, path, reference_clips=()):
+        self.word_list = [(w, self.tok(w)) for w in self._lines(path)]
+        self.word_list = [(w, t) for w, t in self.word_list if t]
+        print(f"List mode: {len(self.word_list)} items from {path}")
+        self.word_ref = self._reference(path, self.word_list, reference_clips)
+        if self.word_ref is None:
+            print("  (no reference clips yet - record the setup for the 'magnet word' correction)")
 
     # -- reading ---------------------------------------------------------
     def encode_file(self, path):
@@ -204,16 +228,33 @@ class Recognizer:
             self.alternatives = alts[:N_ALTERNATIVES]
             if not use_phrases or not (self.phrases or self.templates):
                 return free, False
-            cands = [p for p, _ in self.phrases]
-            vs = self._video(encs, [t for _, t in self.phrases]) if self.phrases else []
-            for slots in self.templates:
-                text, s = scoring.template_decode(self.model, self.tok, encs, slots, ctc_weight=CTC_WEIGHT)
-                cands.append(text)
-                vs.append(s)
-            best = max(range(len(vs)), key=vs.__getitem__)
-            if vs[best] >= free_vs - self.phrase_margin * len(encs):
-                self.alternatives = [cands[best]] + [a for a in self.alternatives if a != cands[best]][:N_ALTERNATIVES - 1]
-                return cands[best], True
+            n = len(encs)
+            chosen = None
+            if self.phrases:
+                vs = self._video(encs, [t for _, t in self.phrases])
+                ref = self._phrase_reference()
+                if ref:  # rule R1: magnet-corrected choice, LM-aware comparison with the free guess
+                    adj = [v - PHRASE_MAGNET * n * r for v, r in zip(vs, ref)]
+                    j = max(range(len(adj)), key=adj.__getitem__)
+                    free_lm = scoring.lm_scores(self.lm, [self.tok(free) or [1]], self.eos)[0] if self.lm else 0.0
+                    if vs[j] + PHRASE_BONUS * n >= free_vs + LM_WEIGHT * free_lm:
+                        chosen = self.phrases[j][0]
+                else:  # no reference clips yet: the older margin rule
+                    j = max(range(len(vs)), key=vs.__getitem__)
+                    if vs[j] >= free_vs - self.phrase_margin * n:
+                        chosen = self.phrases[j][0]
+            if chosen is None and self.templates:
+                best_t, best_s = None, -1e30
+                for slots in self.templates:
+                    text, s = scoring.template_decode(self.model, self.tok, encs, slots, ctc_weight=CTC_WEIGHT)
+                    if s > best_s:
+                        best_t, best_s = text, s
+                if best_s >= free_vs - self.phrase_margin * n:
+                    chosen = best_t
+            if chosen is not None:
+                key = lambda t: re.sub(r"[^a-z0-9 ]", "", t.lower()).split()
+                self.alternatives = [chosen] + [a for a in self.alternatives if key(a) != key(chosen)][:N_ALTERNATIVES - 1]
+                return chosen, True
             return free, False
 
     def decode(self, enc, use_phrases=True):
