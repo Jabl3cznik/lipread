@@ -91,6 +91,27 @@ def augment(feats, max_frac=0.1, n_masks=2):
     return (x,) + tuple(feats[1:]) if isinstance(feats, tuple) else x
 
 
+def video_variant(video, rng):
+    """A realistic variation of a mouth-crop video (1, T, H, W), normalised values:
+    speaking speed +-10%, mirror, small camera shift, brightness/contrast."""
+    import torch.nn.functional as F
+    v = video
+    if rng.random() < 0.5:  # speaking speed
+        s = rng.choice([0.9, 1.1])
+        T = v.shape[1]
+        idx = torch.linspace(0, T - 1, max(2, round(T / s))).round().long()
+        v = v[:, idx]
+    if rng.random() < 0.5:  # mirror
+        v = torch.flip(v, dims=[-1])
+    dx, dy = rng.randint(-4, 4), rng.randint(-4, 4)  # camera shift
+    if dx or dy:
+        H, W = v.shape[-2:]
+        p = F.pad(v.unsqueeze(0), (4, 4, 4, 4), mode="replicate").squeeze(0)
+        v = p[..., 4 + dy:4 + dy + H, 4 + dx:4 + dx + W]
+    a, b = rng.uniform(0.85, 1.15), rng.uniform(-0.2, 0.2)  # contrast, brightness
+    return (v * a + b).contiguous()
+
+
 # ----------------------------------------------------------------------------
 def cmd_prepare(a):
     pipe = load_pipeline()
@@ -159,6 +180,15 @@ def cmd_train(a):
     train = load_items(a.cache_dir, a.train_ids, encode, model)
     val = load_items(a.cache_dir, a.val_ids, encode, model)
     print(f"train clips: {len(train)}  val clips: {len(val)}")
+    if a.copies > 0:  # extra, varied versions of each training clip
+        rng = random.Random(0)
+        model.eval()
+        extra = []
+        for cid, _, y, text, video in train:
+            for k in range(a.copies):
+                extra.append((f"{cid}_v{k}", frozen_features(model, video_variant(video, rng)), y, text, None))
+        train += extra
+        print(f"added {len(extra)} varied copies -> {len(train)} training examples", flush=True)
 
     for p in model.parameters():
         p.requires_grad = False
@@ -181,6 +211,7 @@ def cmd_train(a):
     print(f"epoch 0  val loss {best:.3f}")
     torch.save({k: v for k, v in model.state_dict().items()}, a.out)
     bad = 0
+    kept = []
     for ep in range(1, a.epochs + 1):
         model.train()
         random.shuffle(train)
@@ -194,6 +225,11 @@ def cmd_train(a):
             tot += loss.item()
         v = evaluate_loss()
         print(f"epoch {ep}  train loss {tot/len(train):.3f}  val loss {v:.3f}  ({time.time()-t:.0f}s)", flush=True)
+        if a.average > 1:  # remember the best few rounds (trainable weights only)
+            names = {n for n, p in model.named_parameters() if p.requires_grad}
+            kept.append((v, {k: t_.detach().clone() for k, t_ in model.state_dict().items() if k in names}))
+            kept.sort(key=lambda x: x[0])
+            del kept[a.average:]
         if v < best:
             best, bad = v, 0
             torch.save(model.state_dict(), a.out)
@@ -202,6 +238,16 @@ def cmd_train(a):
             if bad >= a.patience:
                 break
     print(f"best val loss {best:.3f}, saved {a.out}")
+    if a.average > 1 and len(kept) > 1:
+        state = model.state_dict()
+        for k in kept[0][1]:
+            state[k] = sum(s[k] for _, s in kept) / len(kept)
+        model.load_state_dict(state)
+        v = evaluate_loss()
+        print(f"average of best {len(kept)} rounds: val loss {v:.3f}")
+        if v < best:
+            torch.save(model.state_dict(), a.out)
+            print(f"saved averaged model to {a.out}")
 
 
 def cmd_evaluate(a):
@@ -260,6 +306,9 @@ def main():
         p.add_argument("--ctc-weight", type=float, default=0.1); p.add_argument("--patience", type=int, default=3)
         p.add_argument("--spm", default="benchmarks/spm/unigram5000.model", help="tokenizer (downloaded by download_models.py)")
         p.add_argument("--blocks", type=int, default=3, help="how many of the last encoder blocks to tune")
+        p.add_argument("--copies", type=int, default=0,
+                       help="add N varied copies of each training clip (speed, mirror, shift, brightness)")
+        p.add_argument("--average", type=int, default=1, help="average the best K training rounds")
         p.add_argument("--augment", action="store_true", help="randomly blank short stretches during training (not recommended: made results worse in tests)")
     p = sub.add_parser("evaluate"); p.add_argument("cache_dir"); p.add_argument("ids"); p.add_argument("--weights")
     a = ap.parse_args()
