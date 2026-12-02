@@ -28,7 +28,6 @@ import cv2
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MODEL_CONFIG = os.path.join("configs", "LRS3_V_WER19.1.ini")
 MODEL_FPS = 25
 MIN_SECONDS = 1.0  # clips shorter than ~1 s are unreliable
 
@@ -164,28 +163,16 @@ def draw_panel(view, lines):
     return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
 
-def set_fast(vsr, fast):
-    """Smaller beam search: about 2.7x faster, slightly less accurate
-    (measured 34.7% vs 32.6% words wrong on 238 webcam clips)."""
-    if fast:
-        from pipelines.model import get_beam_search_decoder
-        m = vsr.model
-        m.beam_search = get_beam_search_decoder(
-            m.model, m.token_list,
-            "benchmarks/LRS3/language_models/lm_en_subword/model.pth",
-            "benchmarks/LRS3/language_models/lm_en_subword/model.json",
-            0.0, 0.1, 0.3, 10)
-        m.beam_search.to(device=m.device).eval()
-        print("Fast mode: smaller search, quicker but slightly less accurate.")
-
-
-def load_personal(vsr, weights):
-    """Swap in a model tuned to one person by tools/personalize.py."""
-    if weights:
-        import torch
-        vsr.model.model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=False))
-        vsr.model.model.eval()
-        print(f"Using personal model: {weights}")
+def make_recognizer(args, phrases=True):
+    """Lip reader for this user: their tuned model and phrasebook if they exist."""
+    import enrollment
+    from recognizer import Recognizer
+    prof = enrollment.profile_dir(args.user)
+    personal = os.path.join(prof, "model.pth")
+    book = args.phrases or os.path.join(prof, "phrases.txt")
+    return Recognizer(weights=args.weights or (personal if os.path.exists(personal) else None),
+                      fast=args.fast, mirror=not args.no_mirror,
+                      phrases=book if phrases and os.path.exists(book) else None)
 
 
 def enhance(gray):
@@ -259,22 +246,15 @@ class Cleanup:
 # ----------------------------------------------------------------------------
 class App:
     def __init__(self, args):
-        import torch
         from pynput import keyboard
-        from pipelines.pipeline import InferencePipeline
 
         self.args = args
-        device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-        print(f"Loading lip-reading model on {device} ...")
-        self.vsr = InferencePipeline(MODEL_CONFIG, detector="mediapipe",
-                                     face_track=True, device=device)
+        print("Loading lip-reading model ...")
+        self.rec = make_recognizer(args)
         import enrollment
         self.enroll = None
         if not args.record and (args.setup or (enrollment.status(args.user) == "new" and not args.skip_setup)):
             self.enroll = enrollment.Enrollment(args.user)
-        personal = os.path.join(enrollment.profile_dir(args.user), "model.pth")
-        load_personal(self.vsr, args.weights or (personal if os.path.exists(personal) else None))
-        set_fast(self.vsr, args.fast)
         self.message, self.message_until = "", 0
         self.cleanup = Cleanup(args.cleanup_model if args.cleanup else None)
         # recording mode: collect training clips for tools/personalize.py
@@ -345,7 +325,7 @@ class App:
     def _finish_setup(self):
         import enrollment
         print("\nSetup finished. Checking how well each sound is read (this takes a few minutes)...")
-        report = enrollment.make_report(self.args.user, self.vsr)
+        report = enrollment.make_report(self.args.user, self.rec)
         print("\n" + report + "\n")
         self.enroll = None
         self.say("Setup done - you can dictate now (report saved).", 5)
@@ -359,9 +339,10 @@ class App:
                 path = os.path.join(self.tmpdir, f"clip{n}.mp4")
                 write_clip(retime_to_fps(frames), path)
                 t = time.time()
-                raw = self.vsr(path)
-                text = self.cleanup(raw)
-                print(f"RAW: {raw}\nTYPED: {text}   ({time.time() - t:.1f}s)\n")
+                raw, from_book = self.rec.transcribe(path)
+                text = raw if from_book else self.cleanup(raw)
+                note = "  [phrasebook]" if from_book else ""
+                print(f"RAW: {raw}\nTYPED: {text}{note}   ({time.time() - t:.1f}s)\n")
                 if text:
                     self.keyboard.type(text + " ")
                 os.remove(path)
@@ -448,6 +429,11 @@ def main():
     ap.add_argument("--cleanup-model", default="qwen3:4b", help="Ollama model used by --cleanup")
     ap.add_argument("--enhance", action="store_true", help="contrast boost for dim rooms")
     ap.add_argument("--fast", action="store_true", help="about 2.7x quicker, slightly less accurate")
+    ap.add_argument("--no-mirror", action="store_true",
+                    help="do not also read the mirrored video (slightly faster, slightly less accurate)")
+    ap.add_argument("--phrases", metavar="PHRASES.txt",
+                    help="phrasebook: your own phrases, one per line, typed exactly when they match "
+                         "(default: data/profiles/<user>/phrases.txt if it exists)")
     ap.add_argument("--user", default="default", help="whose profile to use (each person records their own setup)")
     ap.add_argument("--setup", action="store_true", help="run (or continue) the sound setup now")
     ap.add_argument("--skip-setup", action="store_true", help="do not show the first-time sound setup")
@@ -465,23 +451,12 @@ def main():
         sys.exit("Model files are missing. Run:  python download_models.py")
 
     if args.report:
-        import torch
         import enrollment
-        from pipelines.pipeline import InferencePipeline
-        vsr = InferencePipeline(MODEL_CONFIG, detector="mediapipe", face_track=True,
-                                device=torch.device("cuda:0" if torch.cuda.is_available() else "cpu"))
-        personal = os.path.join(enrollment.profile_dir(args.user), "model.pth")
-        load_personal(vsr, args.weights or (personal if os.path.exists(personal) else None))
-        print(enrollment.make_report(args.user, vsr))
+        print(enrollment.make_report(args.user, make_recognizer(args, phrases=False)))
         return
     if args.file:
-        import torch
-        from pipelines.pipeline import InferencePipeline
-        vsr = InferencePipeline(MODEL_CONFIG, detector="mediapipe", face_track=True,
-                                device=torch.device("cuda:0" if torch.cuda.is_available() else "cpu"))
-        load_personal(vsr, args.weights)
-        set_fast(vsr, args.fast)
-        print(vsr(args.file))
+        text, from_book = make_recognizer(args).transcribe(args.file)
+        print(text + ("  [phrasebook]" if from_book else ""))
         return
     App(args).run()
 
