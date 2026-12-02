@@ -64,7 +64,12 @@ def frozen_features(model, video):
         masks = None
         for b in frozen:
             x, masks = b(x, masks)
-    return x  # tensor or (tensor, pos_emb)
+    # The positional encoding is a view into a large precomputed table (~30 MB).
+    # Saving or keeping the view keeps the whole table for every clip (41 GB of
+    # cache for 1,380 short clips, and out-of-memory during tuning), so copy it.
+    if isinstance(x, tuple):
+        return tuple(t.clone() for t in x)
+    return x.clone()  # tensor or (tensor, pos_emb)
 
 
 def trainable_forward(model, feats):
