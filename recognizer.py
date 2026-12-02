@@ -18,12 +18,17 @@ LM = ("benchmarks/LRS3/language_models/lm_en_subword/model.pth",
       "benchmarks/LRS3/language_models/lm_en_subword/model.json")
 SPM = os.path.join("benchmarks", "spm", "unigram5000.model")
 # A phrase is used if its score is at most this much below the free guess.
-# Tested: 4 -> 99% of used phrases correct, 6 -> 95%, 8 -> 91%.
-PHRASE_MARGIN = 6.0
+# Higher = phrases used more often (more help, but more wrong picks).
+# Tuned models, fresh test clips, 75% of the person's sentences in the book:
+#   person A: margin 6 -> 11.6% WER, 10 -> 10.6%, 15 -> 10.7%
+#   person B: margin 6 -> 33.7%, 10 -> 25.7%, 15 -> 28.6% (and worse than no
+#   phrasebook at 15 when few of their sentences are in the book)
+PHRASE_MARGIN = 10.0
 
 
 class Recognizer:
-    def __init__(self, weights=None, fast=False, mirror=False, phrases=None, device=None):
+    def __init__(self, weights=None, fast=False, mirror=False, phrases=None, device=None,
+                 phrase_margin=PHRASE_MARGIN):
         from pipelines.pipeline import InferencePipeline
         from pipelines.model import get_beam_search_decoder
         self.device = device or torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -40,6 +45,7 @@ class Recognizer:
             self.avsr.beam_search.to(device=self.device).eval()
             print("Fast mode: smaller search, quicker but slightly less accurate.")
         self.mirror = mirror
+        self.phrase_margin = phrase_margin
         self.phrases = []
         if phrases:
             self.load_phrases(phrases)
@@ -105,7 +111,7 @@ class Recognizer:
             scores = self._score(enc, [t for _, t in self.phrases])
             best = max(range(len(scores)), key=scores.__getitem__)
             free_score = self._score(enc, [self._tok(free) or [1]])[0]
-            if scores[best] >= free_score - PHRASE_MARGIN:
+            if scores[best] >= free_score - self.phrase_margin:
                 return self.phrases[best][0], True
             return free, False
 

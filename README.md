@@ -36,6 +36,7 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | `--camera 1` | use your second camera |
 | `--file clip.mp4` | read a video file and print the text |
 | `--phrases my_phrases.txt` | phrasebook (see below) |
+| `--phrase-margin 15` | use phrases more readily (default 10; lower it if wrong phrases appear) |
 | `--mirror` | also read the mirrored video (no clear gain in tests) |
 
 ## Phrasebook: your own phrases, typed exactly
@@ -180,6 +181,31 @@ All 238 clips, untuned model:
   WER 32.6% -> 25-27%, and **93-98% of the phrases it typed were exactly right**
   (checked on 5 different random phrasebooks; with a quarter of the sentences
   in the book: 91-100%).
+
+### Best combination: personal tuning + phrasebook
+
+Tuned model, fresh test sentences. The phrasebook holds a share of the
+person's sentences plus ~170 unrelated distractor phrases. Margin 15 was
+chosen on separate check clips; margin 10 is the app default (safer for B).
+Each number is the average of 5 random phrasebooks.
+
+| Share of the person's sentences in the phrasebook | 0% | 25% | 50% | 75% | 100% |
+|---|---|---|---|---|---|
+| Person A, margin 15 | 18.7% | 17.4% | 14.8% | **10.7%** | **7.6%** |
+| Person A, margin 10 | 18.7% | 15.9% | 13.9% | **10.6%** | **8.0%** |
+| Person B, margin 10 | 38.6% | 36.0% | 31.3% | 25.7% | 20.7% |
+| Person B, margin 15 | 38.6% | 46.4% | 39.1% | 28.6% | 20.0% |
+
+So **12% or fewer words wrong is reached for person A once about three
+quarters of what they say is in their phrasebook**. It is not reached for
+free dictation of new sentences (best: 18.7%, person A) or for person B
+(beard, dim light).
+
+Also tried without gain: an everyday-speech language model (Tatoeba, 914k
+sentences; untuned 32.6% -> 31.4%, nothing measurable after tuning; tool:
+`tools/tune_lm.py`), AI-as-scorer re-ranking of the top-10 guesses (fresh
+clips 28.6% -> ~28.2%), and tuning on both people together (A 19.6%, B 40.7%,
+both worse than tuning alone).
 
 ## Changes compared to Chaplin
 
