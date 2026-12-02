@@ -18,6 +18,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import Models, video_input  # noqa: E402
 
 
+def list_clips(speaker_dir, order=None):
+    """Clip paths, in the order of `order` (a file of clip names) if given, else sorted.
+    GRID file names start with the command word, so sorted order is NOT a random sample:
+    always pass a shuffled order when splitting into training and test clips."""
+    vids = sorted(glob.glob(os.path.join(speaker_dir, "*_lip_roi.mp4")))
+    if order:
+        by = {os.path.basename(v).split("_")[0]: v for v in vids}
+        vids = [by[n.strip()] for n in open(order) if n.strip() in by]
+    return vids
+
+
 def load_roi(path, lip_px):
     v = torchvision.io.read_video(path, pts_unit="sec")[0]  # T,H,W,3
     g = (0.299 * v[..., 0] + 0.587 * v[..., 1] + 0.114 * v[..., 2]).float()  # T,128,128
@@ -37,11 +48,12 @@ def main():
     ap.add_argument("--lip-px", type=int, default=56)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--weights")
+    ap.add_argument("--order", help="file of clip names in the order to use (see list_clips)")
     args = ap.parse_args()
     torch.set_num_threads(4)
     os.makedirs(args.out, exist_ok=True)
     m = Models(beam=1, load_lm=False, weights=args.weights)
-    vids = sorted(glob.glob(os.path.join(args.speaker_dir, "*_lip_roi.mp4")))
+    vids = list_clips(args.speaker_dir, args.order)
     if args.limit:
         vids = vids[:args.limit]
     spk = os.path.basename(os.path.dirname(os.path.dirname(vids[0])).rstrip("/")) if vids else "s"

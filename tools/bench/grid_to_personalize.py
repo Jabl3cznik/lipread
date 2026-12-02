@@ -1,6 +1,6 @@
 """GRID sentences -> tools/personalize.py cache (for tuning the model to one GRID speaker).
 
-  python tools/bench/grid_to_personalize.py <speaker_dir> <out_cache> <first> <last> [lip_px] [--words]
+  python tools/bench/grid_to_personalize.py <speaker_dir> <out_cache> <first> <last> [lip_px] [--words] [--order shuffled_names.txt]
 Clips are taken in sorted order, indices first..last-1 (keep them apart from the test sentences).
 """
 import glob
@@ -13,15 +13,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
 from lib import Models, video_input  # noqa: E402
-from grid_prep import load_roi  # noqa: E402
+from grid_prep import load_roi, list_clips  # noqa: E402
 import personalize as P  # noqa: E402
 
 
-def main(speaker_dir, out, first, last, lip_px=64, words=False):
+def main(speaker_dir, out, first, last, lip_px=64, words=False, order=None):
     torch.set_num_threads(4)
     os.makedirs(out, exist_ok=True)
     m = Models(beam=1, load_lm=False)
-    vids = sorted(glob.glob(os.path.join(speaker_dir, "*_lip_roi.mp4")))[int(first):int(last)]
+    vids = list_clips(speaker_dir, order)[int(first):int(last)]
     ids = []
     for p in vids:
         base = os.path.basename(p).split("_")[0]
@@ -42,5 +42,7 @@ def main(speaker_dir, out, first, last, lip_px=64, words=False):
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--words"]
-    main(*args, words="--words" in sys.argv)
+    argv = sys.argv[1:]
+    order = argv[argv.index("--order") + 1] if "--order" in argv else None
+    args = [a for i, a in enumerate(argv) if a not in ("--words", "--order") and (i == 0 or argv[i - 1] != "--order")]
+    main(*args, words="--words" in argv, order=order)

@@ -19,7 +19,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import Models, video_input, ctc_scores  # noqa: E402
-from grid_prep import load_roi  # noqa: E402
+from grid_prep import load_roi, list_clips  # noqa: E402
 
 VOC = ("bin lay place set blue green red white at by in with a b c d e f g h i j k l m n o p q r s t u v x y z "
        "zero one two three four five six seven eight nine again now please soon").split()
@@ -27,11 +27,11 @@ LETTERS = [w for w in VOC if len(w) == 1]
 PAD = 4
 
 
-def scores(speaker_dir, out, limit, lip_px, weights=None):
+def scores(speaker_dir, out, limit, lip_px, weights=None, order=None):
     torch.set_num_threads(4)
     m = Models(beam=1, load_lm=False, weights=weights)
     toks = [m.tok(w) for w in VOC]
-    vids = sorted(glob.glob(os.path.join(speaker_dir, "*_lip_roi.mp4")))[:limit]
+    vids = list_clips(speaker_dir, order)[:limit]
     S, W, CL = [], [], []
     for n, p in enumerate(vids):
         base = os.path.basename(p).split("_")[0]
@@ -104,8 +104,9 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int, default=400)
     ap.add_argument("--lip-px", type=int, default=64)
     ap.add_argument("--weights")
+    ap.add_argument("--order")
     x = ap.parse_args()
     if x.cmd == "scores":
-        scores(x.a, x.b, x.limit, x.lip_px, x.weights)
+        scores(x.a, x.b, x.limit, x.lip_px, x.weights, x.order)
     else:
         evaluate(x.a)
