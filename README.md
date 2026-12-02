@@ -37,6 +37,8 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | `--file clip.mp4` | read a video file and print the text |
 | `--phrases my_phrases.txt` | phrasebook (see below) |
 | `--phrase-margin 15` | use phrases more readily (default 10; lower it if wrong phrases appear) |
+| `--contacts names.txt` | names you use; recognised more often inside sentences (default: `data\profiles\<name>\contacts.txt`) |
+| `--list words.txt` | list mode: always answer with one item of the list (single words, commands, names) |
 | `--mirror` | also read the mirrored video (no clear gain in tests) |
 
 ## Phrasebook: your own phrases, typed exactly
@@ -208,6 +210,47 @@ clips 28.6% -> ~28.2%), tuning on both people together (A 19.6%, B 40.7%,
 both worse than tuning alone), and tuning with 4 varied copies of each clip
 (speed, mirror, shift, brightness; `--copies 4`) plus averaging the best rounds
 (A 22.2%, B 41.4% - worse, although the check-clip loss looked better).
+
+### Single words, look-alike words and names
+
+**Single words** - Confusable-100 (Hugging Face `diddmstjr/confusable-100-lipreading`,
+CC-BY-NC-SA): one speaker, 100 single words built from look-alike pairs
+(back / bad / ban / bat ...), 72% of them look identical on the lips to another
+word in the set. Deliberately very hard.
+
+| Method | Right first choice | In top 3 | In top 5 |
+|---|---|---|---|
+| Free recognition (the dataset authors report 19%) | 21% | - | - |
+| Choose from the 100 words | 42% | 63% | 74% |
+| ... with the "magnet word" correction (`--list`) | **50%** | **75%** | - |
+| Choose from 1,079 words | 33% | 47% | 59% |
+| Choose from 5,041 words | 28% | 39% | 47% |
+| Tuned to the speaker on 67 *other* words (4 rounds, every word tested once unseen) | free 26%, list 40% (48% with correction) | | |
+
+Why the 58 list errors happen: 17 words look **identical** on the lips (bake->back,
+ban->bad), 25 differ by an extra or missing hidden sound (bank->back, bar->bark),
+6 differ only in tongue / back-of-mouth sounds (blade->black); only ~10 involve
+clearly visible sounds (bill->beer, boss->both). Lip reading cannot separate
+the first groups without context.
+
+The "magnet word" correction: some words (here "back") score well for almost any
+mouth movement. Subtracting each item's average score on other recordings fixes
+this. On independent data (192 webcam sentences as a closed list) it raised the
+right answer from **91% to 99-100%**. In the app, `--list` uses the person's setup
+recordings as the reference.
+
+**Names** - LRS3 test sentences containing person names (12 clips, 20 names,
+e.g. "Jerry Seinfeld", "Martin Luther King", "Hamilton and Madison"):
+
+| Method | Names right | Wrong names inserted into 238 name-free sentences |
+|---|---|---|
+| Free recognition | 6/20 | 0 |
+| Contacts list (48 names), bonus 2 | 9/20 | 2 |
+| **Contacts list, bonus 4 (app default)** | **10/20** | **4** |
+| Contacts list, bonus 8 | 12/20 | 9 |
+
+Single names said on their own (June, Kent) were both missed. Typical name
+errors: Kennedy -> "Canada", Chuck -> "John", Madison -> "medicine".
 
 ## Changes compared to Chaplin
 
