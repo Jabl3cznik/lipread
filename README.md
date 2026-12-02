@@ -35,6 +35,17 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | `--enhance` | contrast boost for dim rooms |
 | `--camera 1` | use your second camera |
 | `--file clip.mp4` | read a video file and print the text |
+| `--phrases my_phrases.txt` | phrasebook (see below) |
+| `--mirror` | also read the mirrored video (no clear gain in tests) |
+
+## Phrasebook: your own phrases, typed exactly
+
+Put the things you say often in `data\profiles\<name>\phrases.txt`, one per
+line (start from `tools\phrases_example.txt`). When one of them fits your lips
+about as well as the free guess, it is typed exactly as you wrote it,
+punctuation included; anything else is still dictated normally. In tests,
+93-98% of the phrases it chose were exactly right. This is especially useful
+for people who cannot use their voice.
 
 ## Tips for good results
 
@@ -137,6 +148,38 @@ Things that did **not** help (so they are off by default):
 | AI text cleanup, Qwen3-4B (Ollama's default), app prompt, 100 sentences | 32.9% -> 32.7%, 3 better / 3 worse |
 | Same with a stricter prompt | 32.9% -> 32.7%, 2 better / 2 worse |
 | Tuning with random time-masking (`--augment`) | A: 27.6% (no gain), B: 46.4% (vs 38.6% without) |
+| Mirrored-video averaging (`--mirror`), all 238 clips | 32.6% -> 32.1%, 13 better / 12 worse (noise) |
+| AI choosing among the top-10 guesses (Qwen3-4B, worked examples), 118 fresh clips | 28.6% -> 29.7% |
+| AI combining the top-10 guesses (Qwen3-4B) | 28.6% -> 29.3% |
+| Same with Qwen3-8B | pick 30.2%, combine 32.9% (worse) |
+| AI only when the lip reader is unsure | looked good on the 100 clips it was tuned on (32.9% -> 28.3%), failed on 118 fresh clips (28.6% -> 29.6%) |
+| Tuning 6 layers instead of 3 | A: 27.6% (overfits, vs 18.7%), B: 37.1% (vs 38.6%, within noise) |
+| Lower tuning learning rate (2e-5) | A: 21.8%, B: 44.3% (both worse) |
+| Language-model weight 0.1 / 0.5 after tuning | A: 21.3% / 22.2%, B: 40.7% / 45.7% (0.3 stays best) |
+
+If the best of the 10 guesses were always chosen, WER would be about 20%,
+so better re-ranking could help a lot - but the local AI models tested could
+not find the right guess reliably. A much larger (cloud) AI model might.
+
+How many recordings does tuning need (person A, 30 fresh test sentences):
+
+| Clips used for tuning | 0 | 25 | 50 | 114 |
+|---|---|---|---|---|
+| WER | 27.6% | 22.2% | 22.7% | **18.7%** |
+
+Even 25 clips help; more help more (differences of 1-2 points are noise with
+this small test set).
+
+### Phrasebook mode
+
+All 238 clips, untuned model:
+
+- Every sentence in the phrasebook (192 phrases): the right phrase was picked
+  for **91%** of clips.
+- Half of the sentences in the phrasebook, the rest free dictation, margin 6:
+  WER 32.6% -> 25-27%, and **93-98% of the phrases it typed were exactly right**
+  (checked on 5 different random phrasebooks; with a quarter of the sentences
+  in the book: 91-100%).
 
 ## Changes compared to Chaplin
 
