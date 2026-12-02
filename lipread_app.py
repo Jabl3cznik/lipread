@@ -164,15 +164,21 @@ def draw_panel(view, lines):
 
 
 def make_recognizer(args, phrases=True):
-    """Lip reader for this user: their tuned model and phrasebook if they exist."""
+    """Lip reader for this user: their tuned model, phrasebook and contacts if they exist."""
+    import glob
     import enrollment
     from recognizer import Recognizer
     prof = enrollment.profile_dir(args.user)
     personal = os.path.join(prof, "model.pth")
     book = args.phrases or os.path.join(prof, "phrases.txt")
+    contacts = args.contacts or os.path.join(prof, "contacts.txt")
+    # the person's own setup recordings are the reference for list mode
+    refs = glob.glob(os.path.join(prof, "clips", "*.mp4")) + glob.glob(os.path.join("data", "my_recordings", "*.mp4"))
     return Recognizer(weights=args.weights or (personal if os.path.exists(personal) else None),
                       fast=args.fast, mirror=args.mirror, phrase_margin=args.phrase_margin,
-                      phrases=book if phrases and os.path.exists(book) else None)
+                      phrases=book if phrases and os.path.exists(book) else None,
+                      contacts=contacts if phrases and os.path.exists(contacts) else None,
+                      word_list=args.list if phrases else None, reference_clips=refs)
 
 
 def enhance(gray):
@@ -341,7 +347,7 @@ class App:
                 t = time.time()
                 raw, from_book = self.rec.transcribe(path)
                 text = raw if from_book else self.cleanup(raw)
-                note = "  [phrasebook]" if from_book else ""
+                note = ("  [list]" if self.args.list else "  [phrasebook]") if from_book else ""
                 print(f"RAW: {raw}\nTYPED: {text}{note}   ({time.time() - t:.1f}s)\n")
                 if text:
                     self.keyboard.type(text + " ")
@@ -434,6 +440,11 @@ def main():
     ap.add_argument("--phrases", metavar="PHRASES.txt",
                     help="phrasebook: your own phrases, one per line, typed exactly when they match "
                          "(default: data/profiles/<user>/phrases.txt if it exists)")
+    ap.add_argument("--contacts", metavar="NAMES.txt",
+                    help="names you use (one per line) - recognised more often inside sentences "
+                         "(default: data/profiles/<user>/contacts.txt if it exists)")
+    ap.add_argument("--list", metavar="WORDS.txt",
+                    help="list mode: always answer with one item of this list (single words, commands, names)")
     ap.add_argument("--phrase-margin", type=float, default=10.0,
                     help="how readily a phrase is used: higher = more often (default 10; "
                          "try 15 if your phrases are almost always right, 6 if wrong phrases appear)")
