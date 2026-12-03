@@ -48,13 +48,16 @@ PHRASE_MAGNET = 1.0
 CTC_WEIGHT = 0.1
 LM_WEIGHT = 0.3
 N_ALTERNATIVES = 5
+FRONT_MIN_DEG = 10.0  # turn the face back to the front only when it is turned more than this
 
 
 class Recognizer:
     def __init__(self, weights=None, fast=False, mirror=False, phrases=None, device=None,
                  phrase_margin=PHRASE_MARGIN, contacts=None, word_list=None, reference_clips=(),
-                 templates=None):
+                 templates=None, frontalize=False):
         self.reference_clips = sorted(reference_clips)
+        self.frontalize = frontalize
+        self.last_turn = 0.0  # how far (degrees) the face in the last file was turned from the front
         from pipelines.pipeline import InferencePipeline
         from pipelines.model import get_beam_search_decoder
         self.device = device or torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -167,13 +170,51 @@ class Recognizer:
     # -- reading ---------------------------------------------------------
     def encode_file(self, path):
         path, tmp = self._at_25fps(path)
+        tmp2 = None
         try:
+            if self.frontalize:
+                path, tmp2 = self._to_front(path)
             landmarks = self.pipe.landmarks_detector(path)
             video = self.pipe.dataloader.load_data(path, landmarks)
         finally:
-            if tmp:
-                os.remove(tmp)
+            for t in (tmp, tmp2):
+                if t:
+                    os.remove(t)
         return self.encode_video(video)
+
+    def _to_front(self, path):
+        """Someone facing the camera from an angle (camera beside, above or below the
+        screen): turn the face in the video back to the front (face_turn.py) when it is
+        turned more than FRONT_MIN_DEG. Returns (path to read, temporary file or None)."""
+        import cv2
+        import numpy as np
+        import face_turn
+        cap = cv2.VideoCapture(path)
+        frames = []
+        while True:
+            ok, img = cap.read()
+            if not ok:
+                break
+            frames.append(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img)
+        cap.release()
+        try:
+            t = face_turn.Turner(frames)
+        except ValueError:  # no face found: leave it to the normal face tracker
+            return path, None
+        R = t.to_front()
+        self.last_turn = float(np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1))))
+        if self.last_turn < FRONT_MIN_DEG:
+            return path, None
+        import tempfile
+        fd, tmp = tempfile.mkstemp(suffix=".mp4")
+        os.close(fd)
+        out = t.render_matrix(R)
+        h, w = out[0].shape[:2]
+        vw = cv2.VideoWriter(tmp, cv2.VideoWriter_fourcc(*"mp4v"), 25.0, (w, h), False)
+        for im in out:
+            vw.write(im)
+        vw.release()
+        return tmp, tmp
 
     @staticmethod
     def _at_25fps(path):
