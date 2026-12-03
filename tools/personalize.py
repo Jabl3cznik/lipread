@@ -199,7 +199,8 @@ def cmd_train(a):
         p.requires_grad = False
     enc, _, trainable = split_encoder(model)
     params = [p for b in trainable for p in b.parameters()]
-    params += list(model.decoder.parameters()) + list(model.ctc.parameters())
+    if not getattr(a, "encoder_only", False):  # encoder-only: learn how this person's lips look,
+        params += list(model.decoder.parameters()) + list(model.ctc.parameters())  # not what they say
     if enc.normalize_before:
         params += list(enc.after_norm.parameters())
     for p in params:
@@ -313,6 +314,8 @@ def main():
         p.add_argument("--ctc-weight", type=float, default=0.1); p.add_argument("--patience", type=int, default=3)
         p.add_argument("--spm", default="benchmarks/spm/unigram5000.model", help="tokenizer (downloaded by download_models.py)")
         p.add_argument("--blocks", type=int, default=3, help="how many of the last encoder blocks to tune")
+        p.add_argument("--encoder-only", action="store_true",
+                       help="tune only the visual encoder, keep the decoder (sentence knowledge) as it is")
         p.add_argument("--copies", type=int, default=0,
                        help="add N varied copies of each training clip (speed, mirror, shift, brightness); "
                             "not recommended: made fresh-sentence results worse in tests")
