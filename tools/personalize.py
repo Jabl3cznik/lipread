@@ -261,8 +261,8 @@ def cmd_train(a):
             print(f"saved averaged model to {a.out}")
     if original is not None:
         # blend with the original: keeps the general skill (one take of a new sentence) and most
-        # of the personal gain; in tests 0.7 kept one-take dictation at the untuned level while
-        # two takes went 7.1% -> 3.9% words wrong and single words 65% -> 70% (README)
+        # of the personal gain; in tests (3 runs averaged, through the app) two takes went
+        # 5.5% -> 4.7% words wrong and list words 65% -> 69%, one take 10.2% -> 12.6% (README)
         tuned = torch.load(a.out, map_location="cpu", weights_only=False)
         full = os.path.splitext(a.out)[0] + "_full.pth"
         torch.save(tuned, full)

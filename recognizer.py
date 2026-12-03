@@ -179,7 +179,9 @@ class Recognizer:
     def _at_25fps(path):
         """The model reads 25 frames per second. The app's own recordings are re-timed to 25 fps,
         but a file from a phone or camera (--file) is often 30 fps, which makes speech look 20%
-        slower (one take 10.2% -> 12.2% words wrong in tests). Re-time such a file by timestamp."""
+        slower. Re-time such a file and write it in gray like the app's recordings (30 fps webcam
+        videos, one take: 12.2% words wrong as they are, 11.0% re-timed in gray, the app's own
+        25 fps gray clips 10.2%; re-writing in colour cost more than it gained, 13.8%)."""
         import cv2
         cap = cv2.VideoCapture(path)
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
@@ -191,7 +193,7 @@ class Recognizer:
             ok, img = cap.read()
             if not ok:
                 break
-            frames.append(img)
+            frames.append(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img)
         cap.release()
         if not frames:
             return path, None
@@ -200,7 +202,7 @@ class Recognizer:
         fd, tmp = tempfile.mkstemp(suffix=".mp4")
         os.close(fd)
         h, w = frames[0].shape[:2]
-        vw = cv2.VideoWriter(tmp, cv2.VideoWriter_fourcc(*"mp4v"), 25.0, (w, h))
+        vw = cv2.VideoWriter(tmp, cv2.VideoWriter_fourcc(*"mp4v"), 25.0, (w, h), False)
         for k in range(n_out):
             vw.write(frames[min(int(round(k * fps / 25.0)), len(frames) - 1)])
         vw.release()

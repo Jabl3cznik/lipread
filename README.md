@@ -37,7 +37,7 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | `--user Anna` | use Anna's profile (her setup recordings and tuned model) |
 | `--enhance` | contrast boost for dim rooms |
 | `--camera 1` | use your second camera |
-| `--file a.mp4 [b.mp4 ...]` | read video file(s) and print the text; several files = takes of the same sentence, read together |
+| `--file a.mp4 [b.mp4 ...]` | read video file(s) and print the text; several files = takes of the same sentence, read together (a 30 fps phone/camera video is re-timed to the model's 25 fps first) |
 | `--again-key "<f11>"` | another key for "read again" (default F10) |
 | `--templates my_patterns.txt` | sentence patterns like `{call\|text} {Anna\|Tom} {now\|tonight}` (see below) |
 | `--phrases my_phrases.txt` | phrasebook (see below) |
@@ -116,11 +116,15 @@ Then tune the model on those recordings (one command, 10-30 minutes):
 From then on the app loads `data\profiles\<name>\model.pth` automatically
 for that person. Because the setup mixes single words with sentences, `auto`
 tunes only the visual part of the model on it (how the person's lips look, not
-which sentences they say); in tests this raised single words from 65% to 75%
-right, while tuning the whole model on the same recordings gained nothing.
-`auto` then saves a blend - 70% tuned, 30% original - as `model.pth` (keeps
-one-take dictation at the untuned level; two takes 7.1% -> 3.9% words wrong)
-and the full-strength model as `model_full.pth`, which list mode uses.
+which sentences they say), while tuning the whole model on the same recordings
+gained nothing. It tunes three times and averages the three results (one run
+alone is a lottery with this few recordings), then saves a blend - 70% tuned,
+30% original - as `model.pth` for dictation and the full-strength model as
+`model_full.pth`, which list mode uses. Expect a small gain, not a big one:
+tested through the app on person A, two takes (F10) 5.5% -> 4.7% words wrong,
+one take 10.2% -> 12.6%, single words in list mode 65% -> 69% right (see
+"The personal sound library" below). Recording your list words
+(next section) is what doubles single words.
 
 Other options: `--setup` runs or continues the setup later, `--skip-setup`
 hides it, `--report` remakes the report.
@@ -447,7 +451,8 @@ random 67%), GRID 41% -> 47% (5 of 51; textbook 45%, random 43%). That is why
 | library sentences only, visual part only | 16.5% | **6.3%** | 69% | 77% |
 
 - For single words, the library with visual-only tuning is the best of all
-  (65% -> 75%, 84% with F10), without recording the list words themselves.
+  (65% -> 75%, 84% with F10, one tuning run; 69-72% over several runs, see 6.),
+  without recording the list words themselves.
 - For free dictation of these short everyday sentences, no tuning beat the
   untuned model in one take; tuning on sentences helps when a second take is
   read with it (7.1% -> 6.3%). (On the harder, varied webcam sentences, tuning
@@ -468,7 +473,8 @@ personal gain without that loss (person A, same test):
 | 98 sentences, whole model: 30% / 50% / 70% / 100% tuned | 10.2% / 11.4% / 11.8% / 15.4% | 5.5% / 3.9% / 3.9% / 6.3% | 67% / 67% / 67% / 68% | 77% / 78% / 79% / 79% |
 
 With only the setup recordings, a 70% blend keeps one take at the untuned level
-(10.6% vs 10.2% is one word in 250) and brings **two takes under 5% (3.9%)**.
+(10.6% vs 10.2% is one word in 250) and brings **two takes under 5% (3.9%)** in
+this run (about 5% averaged over runs, see 6.).
 (The 70% was picked among three values on this same test; the trend is the same
 for both models.) Checked on person B, who was not used to pick it (library of
 44 of their sentences + 44 words, 23 other sentences tested): one take 23.4%
@@ -489,6 +495,36 @@ remains the way to double single words.
 chosen so the lip reader fits the library's known text best, no training): no
 gain - person A 10.2% -> 10.6%, person B 23.4% -> 31.5%. The face tracker already
 frames the mouth the way the model expects, so this is not used.
+
+**6. Run-to-run luck, and the whole app replayed.** Tuning on ~90 setup clips is
+partly luck: the same recordings tuned with three different random orders gave
+one take 10.2% / 10.6% / 12.2% words wrong and two takes 4.7% / 5.5% / 7.1%
+(with 15 separate check sentences instead of 6 setup ones: 10.2-13.4% and
+3.9-5.5%; no real difference between the two check sets). So the single-run
+numbers above (3.9%, 75%) were a lucky run; averaged over runs the 70% blend
+gives about 11% one take and 5% two takes, and single words about 70% (69-72%).
+Averaging the *weights* of three runs reads like a typical run (10.2% / 5.5%,
+single words 70% / 83% with F10) and removes the unlucky ones, so
+`personalize.py auto` now does that (`--runs 3`, about 3 x 2-4 minutes of
+training after the clips are prepared).
+
+`tools/bench/replay.py` then replays person A through the app's own code - the
+setup clips written as the app writes them (gray, re-timed to 25 fps), the sound
+library, `personalize.py auto`, and the app's `Recognizer` with F10 and `--list`:
+
+| Through the app (person A) | Dictation, one take | Two takes (F10) | List words, one take | List, F10 |
+|---|---|---|---|---|
+| untuned | 10.2% | 5.5% | 65% | 83% |
+| after setup tuning (3 runs averaged) | 12.6% | **4.7%** | 69% | 82% |
+
+Setup tuning helps two takes a little and list words a little, and costs one
+take about two points (6 words of 254, within the +-3-4 point noise); the large
+single-word gain still needs the list words recorded (`tools/word_prompts.py`).
+A reading took 6.0 s on this 4-core machine and an F10 reading 8.2 s on average
+(re-scoring all candidates of both takes adds ~2 s). The replay also found that
+`--file` read 30 fps videos as if they were 25 fps (speech 20% slow): 12.2% words
+wrong vs 10.2% for the same videos recorded by the app. `--file` now re-times
+such files in gray like the app: 11.0%.
 
 ### Re-running the tests
 
@@ -519,7 +555,8 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | One reading per utterance; a wrong reading can only be retyped | F10 reads another take of the same utterance together with the first and replaces the text |
 | (this repo) `pipelines/data/` was missing from git because `.gitignore` had `data/` | restored; the ignore rule is now `/data/` |
 | Tuning only on sentences; single words gained little (41% -> 51%) | `tools/word_prompts.py` + tuning on the list words: 41% -> 87% (letters 37% -> 66%, 78% with F10) |
-| Setup recordings only made a text report | sound library: picture + fingerprint of every sound per person, look-alike words named in `--list`, visual-only tuning of the setup blended 70/30 with the original (two takes 7.1% -> 3.9%, single words 65% -> 70%, 75% full strength) |
+| Setup recordings only made a text report | sound library: picture + fingerprint of every sound per person, look-alike words named in `--list`, visual-only tuning of the setup, 3 runs averaged, blended 70/30 with the original (through the app: two takes 5.5% -> 4.7%, list words 65% -> 69%) |
+| (this repo) `--file` read 30 fps phone/camera videos as 25 fps | re-timed to 25 fps in gray: 12.2% -> 11.0% words wrong |
 | (this repo) tuning cached a 30 MB table per clip and needed ~11 GB of memory | only the needed part is kept: ~0.5 MB per clip, 5.5 GB peak |
 
 ## Licenses
