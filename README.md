@@ -226,6 +226,25 @@ Before tuning, only a quarter of the letter mistakes were true look-alikes
 tuning helps so much. Tuning on sentences helps much less (51% / 42%) because the
 words in sentences are run together and shaped by their neighbours.
 
+**The same on webcam clips** (person A, silent webcam recordings: 254 words cut
+out of 46 sentence clips, a list of the 63 different words; word boundaries
+found by aligning the known sentence to the lip reader's own output, since the
+clips have no sound). Each take was tested with a model tuned on the *other*
+take's words plus the words of A's 98 training sentences, so every list word
+had only about one tuning recording:
+
+| Setup | Right | Wrong |
+|---|---|---|
+| Current `--list` (with magnet correction) | 65% | 35% |
+| Tuned on A's sentences | 68% | 32% |
+| **Tuned on the list words**, one take | **75%** | 25% |
+| **... + 2 takes (F10 once)** | **92%** | **8%** |
+| ... + 3 takes | 93% | 7% |
+
+This list is easy (few look-alikes), so `--list` already gets 65% and doubling
+is not possible; the errors fall from 35% to 8%, more than four times fewer, with
+one tuning recording per word and one repeat.
+
 **Why single words cannot get much better without a list or repeats.** Several
 sounds look identical on the lips (p/b/m, t/d/n/s/z, k/g/ng/h). Using the CMU
 pronouncing dictionary: in Confusable-100 only 74 of the 100 words have a
