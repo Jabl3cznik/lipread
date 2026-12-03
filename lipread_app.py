@@ -172,6 +172,11 @@ def make_recognizer(args, phrases=True):
     from recognizer import Recognizer
     prof = enrollment.profile_dir(args.user)
     personal = os.path.join(prof, "model.pth")
+    # tools/personalize.py auto saves a blend with the original model (best for dictation) and the
+    # full-strength tuned model; single words are read best by the full-strength one
+    full = os.path.join(prof, "model_full.pth")
+    if args.list and os.path.exists(full):
+        personal = full
     book = args.phrases or os.path.join(prof, "phrases.txt")
     templates = args.templates or os.path.join(prof, "templates.txt")
     contacts = args.contacts or os.path.join(prof, "contacts.txt")
