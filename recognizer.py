@@ -21,6 +21,7 @@ letters with the magnet correction 40% -> 47% (2 takes) -> 55% (3 takes).
 """
 import hashlib
 import json
+import math
 import os
 import re
 
@@ -55,6 +56,13 @@ N_ALTERNATIVES = 5
 # 30 deg (measured 14-22) and hurt when only the height was off (camera 20 deg above:
 # 30% -> 37%), so the height is never corrected and smaller turns are left alone.
 FRONT_MIN_YAW = 25.0
+# How sure a one-take free reading is: the share of the 40 best guesses' probability
+# (softmax of their scores) that falls on guesses with the same words as the answer.
+# Below UNSURE the app suggests a second take (F10). Chosen on 169 webcam clips (90% of
+# the readings below it were wrong) and checked on 69 others (persons A and B, untuned:
+# 26-30% of the readings flagged, 75-86% of those wrong; the unflagged ones had 4% / 13%
+# words wrong against 26% / 41% for the flagged).
+UNSURE = 0.5
 
 
 class Recognizer:
@@ -99,6 +107,7 @@ class Recognizer:
         if word_list:
             self.load_word_list(word_list, reference_clips)
         self.takes = []           # [(enc, nbest)] of the last utterance, for again()
+        self.confidence = None    # how sure the last one-take free reading was (0-1), see UNSURE
         self.alternatives = []    # next-best answers for the last utterance
 
     # -- helpers ---------------------------------------------------------
@@ -174,13 +183,16 @@ class Recognizer:
             print("  (no reference clips yet - record the setup for the 'magnet word' correction)")
 
     # -- reading ---------------------------------------------------------
-    def encode_file(self, path):
+    def encode_file(self, path, landmarks=None):
+        """landmarks: the face points of every frame of `path`, if the app already found
+        them while recording (LiveFaces); found here otherwise."""
         path, tmp = self._at_25fps(path)
         tmp2 = None
         try:
             if self.frontalize:
                 path, tmp2 = self._to_front(path)
-            landmarks = self.pipe.landmarks_detector(path)
+            if tmp or tmp2 or landmarks is None:  # other frames than the ones recorded
+                landmarks = self.pipe.landmarks_detector(path)
             video = self.pipe.dataloader.load_data(path, landmarks)
         finally:
             for t in (tmp, tmp2):
@@ -287,8 +299,10 @@ class Recognizer:
         if len(takes) == 1:
             ranked = sorted(takes[0][1], key=lambda x: -x[1])
             cands = [t for t, _ in ranked]
+            self.confidence = self._agreement(ranked)
             vs = self._video([takes[0][0]], [self.tok(cands[0]) or [1]])[0]
             return cands[0], vs, cands
+        self.confidence = None  # only measured for one take
         cands = list(dict.fromkeys(t for _, nb in takes for t, _ in nb))
         toks = [self.tok(c) or [1] for c in cands]
         vis = self._video([e for e, _ in takes], toks)
@@ -299,9 +313,21 @@ class Recognizer:
         order = sorted(range(len(cands)), key=lambda i: -tot[i])
         return cands[order[0]], vis[order[0]], [cands[i] for i in order]
 
+    @staticmethod
+    def _agreement(ranked):
+        """Share of the n-best probability on guesses with the same words as the best."""
+        if not ranked:
+            return None
+        words = lambda t: re.sub(r"[^a-z0-9' ]", "", t.lower()).split()
+        top = max(sc for _, sc in ranked)
+        p = [math.exp(sc - top) for _, sc in ranked]
+        best = words(ranked[0][0])
+        return sum(pi for (t, _), pi in zip(ranked, p) if words(t) == best) / sum(p)
+
     def decode_takes(self, takes, use_phrases=True):
         """takes: [(enc, nbest or None)]. Returns (text, used_phrase_or_list_item)."""
         encs = [e for e, _ in takes]
+        self.confidence = None
         with torch.no_grad():
             if self.word_list and use_phrases:  # list mode: always one of the items
                 toks = [t for _, t in self.word_list]
@@ -350,18 +376,18 @@ class Recognizer:
         """One take. Returns (text, used_phrase_or_list_item: bool)."""
         return self.decode_takes([(enc, None)], use_phrases)
 
-    def transcribe(self, path, use_phrases=True):
+    def transcribe(self, path, use_phrases=True, landmarks=None):
         """Start a new utterance from one video file."""
         self.takes = []
-        enc = self.encode_file(path)
+        enc = self.encode_file(path, landmarks)
         out = self.decode_takes([(enc, None)], use_phrases)
         if not self.takes:  # list mode does not need n-best lists
             self.takes = [(enc, None)]
         return out
 
-    def again(self, path, use_phrases=True):
+    def again(self, path, use_phrases=True, landmarks=None):
         """Another recording of the SAME utterance: read all takes together."""
-        enc = self.encode_file(path)
+        enc = self.encode_file(path, landmarks)
         takes = [(e, nb) for e, nb in self.takes] + [(enc, None)]
         out = self.decode_takes(takes, use_phrases)
         self.takes = takes if self.word_list else self.takes
