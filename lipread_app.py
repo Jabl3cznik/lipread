@@ -232,7 +232,8 @@ def make_recognizer(args, phrases=True):
                      phrases=book if phrases and os.path.exists(book) else None,
                      contacts=contacts if phrases and os.path.exists(contacts) else None,
                      word_list=args.list if phrases else None, reference_clips=refs,
-                     templates=templates if phrases and os.path.exists(templates) else None)
+                     templates=templates if phrases and os.path.exists(templates) else None,
+                     frontalize=not getattr(args, "no_turn_back", False))
     if args.list and phrases:
         warn_look_alikes(prof, args.list)
     return rec
@@ -555,6 +556,8 @@ def main():
     ap.add_argument("--cleanup-model", default="qwen3:4b", help="Ollama model used by --cleanup")
     ap.add_argument("--enhance", action="store_true", help="contrast boost for dim rooms")
     ap.add_argument("--fast", action="store_true", help="about 2.7x quicker, slightly less accurate")
+    ap.add_argument("--no-turn-back", action="store_true",
+                    help="do not turn a face seen from the side (camera 40+ degrees beside you) back to the front")
     ap.add_argument("--mirror", action="store_true",
                     help="also read the mirrored video and average (no clear gain in tests)")
     ap.add_argument("--phrases", metavar="PHRASES.txt",

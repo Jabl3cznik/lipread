@@ -48,7 +48,13 @@ PHRASE_MAGNET = 1.0
 CTC_WEIGHT = 0.1
 LM_WEIGHT = 0.3
 N_ALTERNATIVES = 5
-FRONT_MIN_DEG = 10.0  # turn the face back to the front only when it is turned more than this
+# Turn the face back to the front only when it is turned at least this far to the side
+# (yaw as MediaPipe measures it, relative to the average straight-on face). In simulated
+# side views (tools/bench/angle_sweep.py, front_gate.py) turning back cut words wrong from
+# 56% to 35% with the camera 45 deg to the side (measured yaw 27-33), did not help at
+# 30 deg (measured 14-22) and hurt when only the height was off (camera 20 deg above:
+# 30% -> 37%), so the height is never corrected and smaller turns are left alone.
+FRONT_MIN_YAW = 25.0
 
 
 class Recognizer:
@@ -57,7 +63,7 @@ class Recognizer:
                  templates=None, frontalize=False):
         self.reference_clips = sorted(reference_clips)
         self.frontalize = frontalize
-        self.last_turn = 0.0  # how far (degrees) the face in the last file was turned from the front
+        self.last_yaw = 0.0  # how far (degrees) the face in the last file was turned to the side
         from pipelines.pipeline import InferencePipeline
         from pipelines.model import get_beam_search_decoder
         self.device = device or torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -183,9 +189,9 @@ class Recognizer:
         return self.encode_video(video)
 
     def _to_front(self, path):
-        """Someone facing the camera from an angle (camera beside, above or below the
-        screen): turn the face in the video back to the front (face_turn.py) when it is
-        turned more than FRONT_MIN_DEG. Returns (path to read, temporary file or None)."""
+        """Someone facing the camera from the side (camera beside the screen): turn the
+        face in the video back to the front (face_turn.py) when it is turned at least
+        FRONT_MIN_YAW. Returns (path to read, temporary file or None)."""
         import cv2
         import numpy as np
         import face_turn
@@ -197,18 +203,22 @@ class Recognizer:
                 break
             frames.append(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img)
         cap.release()
+        # quick look first (every 5th frame, ~0.3 s): most faces are not turned
+        lms = [l for l in face_turn.landmarks(frames[::5]) if l is not None]
+        if not lms:  # no face found: leave it to the normal face tracker
+            return path, None
+        ref = face_turn.front_reference()
+        self.last_yaw = float(face_turn.head_angles(np.median(lms, 0))[0] - face_turn.head_angles(ref)[0])
+        if abs(self.last_yaw) < FRONT_MIN_YAW:
+            return path, None
         try:
             t = face_turn.Turner(frames)
-        except ValueError:  # no face found: leave it to the normal face tracker
-            return path, None
-        R = t.to_front()
-        self.last_turn = float(np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1))))
-        if self.last_turn < FRONT_MIN_DEG:
+        except ValueError:
             return path, None
         import tempfile
         fd, tmp = tempfile.mkstemp(suffix=".mp4")
         os.close(fd)
-        out = t.render_matrix(R)
+        out = t.render_matrix(t.to_front(ref))
         h, w = out[0].shape[:2]
         vw = cv2.VideoWriter(tmp, cv2.VideoWriter_fourcc(*"mp4v"), 25.0, (w, h), False)
         for im in out:
