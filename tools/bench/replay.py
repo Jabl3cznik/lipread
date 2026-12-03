@@ -95,19 +95,20 @@ def timed(fn, *a):
 
 def dictation(rec, pairs, tag, log):
     e1 = e2 = n1 = n2 = 0
-    times = []
+    times, f10 = [], []
     for a, b in pairs:
         ref = pairs[(a, b)]
         (t1, _), s1 = timed(rec.transcribe, a)
         (t2, _), s2 = timed(rec.again, b)
         (t3, _), s3 = timed(rec.transcribe, b)
         times += [s1, s3]
+        f10.append(s2)
         e1 += edit_distance(ref, norm(t1)) + edit_distance(ref, norm(t3))
         n1 += 2 * len(ref)
         e2 += edit_distance(ref, norm(t2))
         n2 += len(ref)
     log(f"  {tag}: one take {100 * e1 / n1:.1f}% words wrong, with F10 (2 takes) {100 * e2 / n2:.1f}%   "
-        f"[{np.mean(times):.1f} s per reading, F10 reading {s2:.1f} s]")
+        f"[{np.mean(times):.1f} s per reading, F10 reading {np.mean(f10):.1f} s on average]")
 
 
 def words(rec, items, tag, log):
