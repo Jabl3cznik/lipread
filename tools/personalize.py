@@ -289,6 +289,14 @@ def cmd_auto(a):
     texts = {l.split("\t")[0]: l.rstrip("\n").split("\t")[2] for l in open(a.manifest, encoding="utf-8") if l.strip()}
     sentences = [i for i in ids if len(texts[i].split()) >= 3]
     pool = sentences if len(sentences) >= 20 else ids[:]
+    # Setup recordings (a word and a sentence per sound) mix many single words with the
+    # sentences. Tuning the whole model on that mix never improved on the check sentences
+    # in tests (it kept the untuned model); tuning only the visual encoder did: single
+    # words 65% -> 75% right (README, "Sound library").
+    words_share = 1 - len(sentences) / max(len(ids), 1)
+    if words_share >= 0.25 and len(sentences) >= 20 and not getattr(a, "encoder_only", False):
+        a.encoder_only = True
+        print(f"{100 * words_share:.0f}% of the clips are single words: tuning only the visual encoder")
     random.Random(0).shuffle(pool)
     val = pool[:max(3, len(pool) * 15 // 100)]
     train = [i for i in ids if i not in val]
