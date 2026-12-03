@@ -46,37 +46,78 @@ CLEANUP_PROMPT = (
 # Live camera check
 # ----------------------------------------------------------------------------
 class FaceCheck:
-    """Cheap per-frame check of lighting, distance and head angle."""
+    """Cheap live check of lighting, distance and head angle (camera position).
+
+    Called on every 5th camera frame. The angle and distance are judged on the median
+    of the last WINDOW checks (about 2 s), so the message does not flicker while the
+    mouth moves. The angle is checked before the distance: a face turned away looks
+    narrower, and "Move closer" would be the wrong advice.
+
+    Thresholds come from straight-on recordings turned to other angles
+    (tools/bench/angle_sweep.py, tools/bench/check_calib.py; README "Off-camera"):
+      turn = |nose x - eye middle x| / eye distance: 0.05 straight on, 0.17 with the
+             camera 15 deg to the side, 0.28 at 30, 0.40 at 45. Words wrong (one take):
+             8% straight on, 13% at 15, 16% at 30, 35% at 45.
+      tilt = (mouth y - nose y) / (nose y - eye y): 1.09 straight on, 1.46 with the
+             camera 20 deg below, 0.80 with it 20 deg above. Words wrong at 20 deg
+             below / above: 19% / 25%, and 41% at 35 deg below.
+    """
+
+    WINDOW = 10
+    TURN_MAX = 0.25
+    TILT_LOW_CAMERA = 1.40    # camera below the face (laptop on the lap, phone held low)
+    TILT_HIGH_CAMERA = 0.85   # camera above the face
+    MIN_WIDTH = 0.20
 
     def __init__(self):
+        import collections
         import mediapipe as mp
         self.det = mp.solutions.face_detection.FaceDetection(
             model_selection=0, min_detection_confidence=0.5)
+        self.recent = collections.deque(maxlen=self.WINDOW)
 
-    def __call__(self, bgr):
+    def reset(self):
+        self.recent.clear()
+
+    def measure(self, bgr):
+        """(turn, tilt, box width, face light) of one frame, or None without a face."""
         h, w = bgr.shape[:2]
         res = self.det.process(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
         if not res.detections:
-            return False, "No face found - look at the camera"
+            return None
         d = res.detections[0].location_data
         box = d.relative_bounding_box
         x0, y0 = max(int(box.xmin * w), 0), max(int(box.ymin * h), 0)
         x1, y1 = min(int((box.xmin + box.width) * w), w), min(int((box.ymin + box.height) * h), h)
-        if box.width < 0.20:
-            return False, "Move closer to the camera"
-        face = cv2.cvtColor(bgr[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
-        if face.size == 0:
+        face = bgr[y0:y1, x0:x1]
+        light = float(cv2.cvtColor(face, cv2.COLOR_BGR2GRAY).mean()) if face.size else -1.0
+        kp = d.relative_keypoints  # 0 right eye, 1 left eye, 2 nose tip, 3 mouth
+        eye_mid_x, eye_y = (kp[0].x + kp[1].x) / 2, (kp[0].y + kp[1].y) / 2
+        turn = abs(kp[2].x - eye_mid_x) / (abs(kp[0].x - kp[1].x) or 1e-6)
+        tilt = (kp[3].y - kp[2].y) / ((kp[2].y - eye_y) or 1e-6)
+        return turn, tilt, box.width, light
+
+    def __call__(self, bgr):
+        m = self.measure(bgr)
+        if m is None:
+            self.recent.clear()
+            return False, "No face found - look at the camera"
+        if m[3] < 0:
             return False, "Move into the middle of the picture"
-        light = float(face.mean())
+        self.recent.append(m)
+        turn, tilt, width, light = np.median(np.array(self.recent), axis=0)
+        if turn > self.TURN_MAX:
+            return False, "Turn your face straight to the camera"
+        if tilt > self.TILT_LOW_CAMERA:
+            return False, "Camera too low - raise it to eye level"
+        if tilt < self.TILT_HIGH_CAMERA:
+            return False, "Camera too high - lower it to eye level"
+        if width < self.MIN_WIDTH:
+            return False, "Move closer to the camera"
         if light < 70:
             return False, "Too dark - put a light in front of you"
         if light > 215:
             return False, "Too bright - reduce the light on your face"
-        kp = d.relative_keypoints  # 0 right eye, 1 left eye, 2 nose tip, 3 mouth
-        eye_mid = (kp[0].x + kp[1].x) / 2
-        eye_dist = abs(kp[0].x - kp[1].x) or 1e-6
-        if abs(kp[2].x - eye_mid) / eye_dist > 0.25:
-            return False, "Turn your face straight to the camera"
         return True, "Ready"
 
 
