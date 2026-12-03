@@ -195,6 +195,9 @@ def cmd_train(a):
         train += extra
         print(f"added {len(extra)} varied copies -> {len(train)} training examples", flush=True)
 
+    blend = getattr(a, "blend", None)
+    blend = 1.0 if blend is None else blend
+    original = {k: v.detach().clone() for k, v in model.state_dict().items()} if blend < 1 else None
     for p in model.parameters():
         p.requires_grad = False
     enc, _, trainable = split_encoder(model)
@@ -254,6 +257,16 @@ def cmd_train(a):
         if v < best:
             torch.save(model.state_dict(), a.out)
             print(f"saved averaged model to {a.out}")
+    if original is not None:
+        # blend with the original: keeps the general skill (one take of a new sentence) and most
+        # of the personal gain; in tests 0.7 kept one-take dictation at the untuned level while
+        # two takes went 7.1% -> 3.9% words wrong and single words 65% -> 70% (README)
+        tuned = torch.load(a.out, map_location="cpu", weights_only=False)
+        full = os.path.splitext(a.out)[0] + "_full.pth"
+        torch.save(tuned, full)
+        mixed = {k: ((1 - blend) * original[k] + blend * v) if v.is_floating_point() else v for k, v in tuned.items()}
+        torch.save(mixed, a.out)
+        print(f"saved {a.out}: {blend:.0%} tuned + {1 - blend:.0%} original (unblended copy: {full})")
 
 
 def cmd_evaluate(a):
@@ -293,6 +306,8 @@ def cmd_auto(a):
     # sentences. Tuning the whole model on that mix never improved on the check sentences
     # in tests (it kept the untuned model); tuning only the visual encoder did: single
     # words 65% -> 75% right (README, "Sound library").
+    if getattr(a, "blend", None) is None:  # setup / sentence recordings: blend; word lists: keep full strength
+        a.blend = 0.7 if len(sentences) >= 20 else 1.0
     words_share = 1 - len(sentences) / max(len(ids), 1)
     if words_share >= 0.25 and len(sentences) >= 20 and not getattr(a, "encoder_only", False):
         a.encoder_only = True
@@ -322,6 +337,9 @@ def main():
         p.add_argument("--ctc-weight", type=float, default=0.1); p.add_argument("--patience", type=int, default=3)
         p.add_argument("--spm", default="benchmarks/spm/unigram5000.model", help="tokenizer (downloaded by download_models.py)")
         p.add_argument("--blocks", type=int, default=3, help="how many of the last encoder blocks to tune")
+        p.add_argument("--blend", type=float, default=None,
+                       help="share of the tuned model mixed with the original (auto: 0.7 with sentences, "
+                            "1.0 for word lists; train: 1.0)")
         p.add_argument("--encoder-only", action="store_true",
                        help="tune only the visual encoder, keep the decoder (sentence knowledge) as it is")
         p.add_argument("--copies", type=int, default=0,

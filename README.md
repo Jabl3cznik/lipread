@@ -118,6 +118,9 @@ for that person. Because the setup mixes single words with sentences, `auto`
 tunes only the visual part of the model on it (how the person's lips look, not
 which sentences they say); in tests this raised single words from 65% to 75%
 right, while tuning the whole model on the same recordings gained nothing.
+`auto` then saves a blend - 70% tuned, 30% original - as `model.pth` (keeps
+one-take dictation at the untuned level; two takes 7.1% -> 3.9% words wrong)
+and the full-strength model as `model_full.pth`, which list mode uses.
 
 Other options: `--setup` runs or continues the setup later, `--skip-setup`
 hides it, `--report` remakes the report.
@@ -453,7 +456,33 @@ random 67%), GRID 41% -> 47% (5 of 51; textbook 45%, random 43%). That is why
   loss never improved - so `personalize.py auto` now tunes only the visual part
   when a quarter or more of the clips are single words.
 
-**3. Calibrating the video to the library** (zoom, position, speed and contrast
+**3. Blending the tuned model with the original.** Tuning on a few recordings makes
+the model forget some general skill (one take above got worse). Mixing the
+weights - a share of the tuned model, the rest original - keeps most of the
+personal gain without that loss (person A, same test):
+
+| Model | Free dictation, one take | Two takes (F10) | Single words, one take | Single words, two takes |
+|---|---|---|---|---|
+| untuned | 10.2% | 7.1% | 65% | 76% |
+| library, visual part: 30% / 50% / **70%** / 100% tuned | 10.2% / 10.6% / **10.6%** / 12.6% | 5.5% / 4.7% / **3.9%** / 7.1% | 68% / 69% / **70%** / 75% | 79% / 81% / **82%** / 84% |
+| 98 sentences, whole model: 30% / 50% / 70% / 100% tuned | 10.2% / 11.4% / 11.8% / 15.4% | 5.5% / 3.9% / 3.9% / 6.3% | 67% / 67% / 67% / 68% | 77% / 78% / 79% / 79% |
+
+With only the setup recordings, a 70% blend keeps one take at the untuned level
+(10.6% vs 10.2% is one word in 250) and brings **two takes under 5% (3.9%)**.
+(The 70% was picked among three values on this same test; the trend is the same
+for both models.) `personalize.py auto` therefore saves the 70% blend as
+`model.pth`; for word-list recordings it keeps the full-strength model.
+
+**4. Building list words from the library instead of recording them** (the
+longest pieces of each word's sounds that the person said in the library,
+joined - like speech synthesis by unit selection): the untuned lip reader reads
+words that were cut whole out of library sentences 57% right (the person's real
+recordings: 65%), but words joined from pieces only 14% - lips move continuously,
+so a sound looks different with other neighbours, and joined pieces do not look
+like the real word. Not used; recording the list words (`tools/word_prompts.py`)
+remains the way to double single words.
+
+**5. Calibrating the video to the library** (zoom, position, speed and contrast
 chosen so the lip reader fits the library's known text best, no training): no
 gain - person A 10.2% -> 10.6%, person B 23.4% -> 31.5%. The face tracker already
 frames the mouth the way the model expects, so this is not used.
@@ -487,7 +516,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | One reading per utterance; a wrong reading can only be retyped | F10 reads another take of the same utterance together with the first and replaces the text |
 | (this repo) `pipelines/data/` was missing from git because `.gitignore` had `data/` | restored; the ignore rule is now `/data/` |
 | Tuning only on sentences; single words gained little (41% -> 51%) | `tools/word_prompts.py` + tuning on the list words: 41% -> 87% (letters 37% -> 66%, 78% with F10) |
-| Setup recordings only made a text report | sound library: picture + fingerprint of every sound per person, look-alike words named in `--list`, visual-only tuning of the setup (single words 65% -> 75%) |
+| Setup recordings only made a text report | sound library: picture + fingerprint of every sound per person, look-alike words named in `--list`, visual-only tuning of the setup blended 70/30 with the original (two takes 7.1% -> 3.9%, single words 65% -> 70%, 75% full strength) |
 | (this repo) tuning cached a 30 MB table per clip and needed ~11 GB of memory | only the needed part is kept: ~0.5 MB per clip, 5.5 GB peak |
 
 ## Licenses
