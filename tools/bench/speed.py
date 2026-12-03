@@ -42,7 +42,7 @@ def quantize(rec, encoder=False):
 def make(variant):
     from recognizer import Recognizer, LM, CTC_WEIGHT, LM_WEIGHT
     from pipelines.model import get_beam_search_decoder
-    rec = Recognizer()
+    rec = Recognizer(int8=False)
     beam = 40
     if "beam" in variant:
         beam = int(variant.split("beam")[1])

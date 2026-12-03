@@ -285,7 +285,8 @@ def make_recognizer(args, phrases=True):
                      contacts=contacts if phrases and os.path.exists(contacts) else None,
                      word_list=args.list if phrases else None, reference_clips=refs,
                      templates=templates if phrases and os.path.exists(templates) else None,
-                     frontalize=not getattr(args, "no_turn_back", False))
+                     frontalize=not getattr(args, "no_turn_back", False),
+                     int8=not getattr(args, "full_precision", False))
     if args.list and phrases:
         warn_look_alikes(prof, args.list)
     return rec
@@ -621,6 +622,8 @@ def main():
     ap.add_argument("--cleanup-model", default="qwen3:4b", help="Ollama model used by --cleanup")
     ap.add_argument("--enhance", action="store_true", help="contrast boost for dim rooms")
     ap.add_argument("--fast", action="store_true", help="about 2.7x quicker, slightly less accurate")
+    ap.add_argument("--full-precision", action="store_true",
+                    help="do not use the 8-bit model (1.6x slower, same accuracy in tests)")
     ap.add_argument("--no-live-faces", action="store_true",
                     help="find the face after recording instead of during it (slower reading; for weak computers "
                          "that drop camera frames)")

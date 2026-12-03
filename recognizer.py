@@ -68,7 +68,7 @@ UNSURE = 0.5
 class Recognizer:
     def __init__(self, weights=None, fast=False, mirror=False, phrases=None, device=None,
                  phrase_margin=PHRASE_MARGIN, contacts=None, word_list=None, reference_clips=(),
-                 templates=None, frontalize=False):
+                 templates=None, frontalize=False, int8=True):
         self.reference_clips = sorted(reference_clips)
         self.frontalize = frontalize
         self.last_yaw = 0.0  # how far (degrees) the face in the last file was turned to the side
@@ -88,6 +88,16 @@ class Recognizer:
             self.avsr.beam_search.to(device=self.device).eval()
             print("Fast mode: smaller search, quicker but slightly less accurate.")
         self.lm = self.avsr.beam_search.full_scorers.get("lm")
+        if int8 and self.device.type == "cpu":
+            # 8-bit weights for the encoder, decoder and language model (Linear layers): on 69
+            # test clips one take 4.3 s -> 2.7 s and F10 5.7 s -> 3.5 s on 4 CPU cores, words
+            # wrong unchanged (A 11.0% -> 11.0%, B 28.2% -> 25.8%, F10 5.5% -> 4.7%;
+            # tools/bench/speed.py). In place, so every holder of these modules uses them.
+            q = lambda m: torch.ao.quantization.quantize_dynamic(m, {torch.nn.Linear}, dtype=torch.qint8,
+                                                                 inplace=True)
+            for m in (self.model.encoder, self.model.decoder, self.lm):
+                if m is not None:
+                    q(m)
         self.eos = self.model.odim - 1
         self.mirror = mirror
         self.phrase_margin = phrase_margin
