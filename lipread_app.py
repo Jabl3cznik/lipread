@@ -177,12 +177,40 @@ def make_recognizer(args, phrases=True):
     contacts = args.contacts or os.path.join(prof, "contacts.txt")
     # the person's own setup recordings are the reference for list mode
     refs = glob.glob(os.path.join(prof, "clips", "*.mp4")) + glob.glob(os.path.join("data", "my_recordings", "*.mp4"))
-    return Recognizer(weights=args.weights or (personal if os.path.exists(personal) else None),
-                      fast=args.fast, mirror=args.mirror, phrase_margin=args.phrase_margin,
-                      phrases=book if phrases and os.path.exists(book) else None,
-                      contacts=contacts if phrases and os.path.exists(contacts) else None,
-                      word_list=args.list if phrases else None, reference_clips=refs,
-                      templates=templates if phrases and os.path.exists(templates) else None)
+    rec = Recognizer(weights=args.weights or (personal if os.path.exists(personal) else None),
+                     fast=args.fast, mirror=args.mirror, phrase_margin=args.phrase_margin,
+                     phrases=book if phrases and os.path.exists(book) else None,
+                     contacts=contacts if phrases and os.path.exists(contacts) else None,
+                     word_list=args.list if phrases else None, reference_clips=refs,
+                     templates=templates if phrases and os.path.exists(templates) else None)
+    if args.list and phrases:
+        warn_look_alikes(prof, args.list)
+    return rec
+
+
+def warn_look_alikes(prof, list_path):
+    """With a sound library from the setup: name the list words that look most alike for this person."""
+    import sound_library
+    lib = sound_library.load(prof)
+    if lib is None:
+        return
+    words = [l.strip() for l in open(list_path, encoding="utf-8") if l.strip() and not l.startswith("#")]
+    pairs = sound_library.list_warnings(lib, [w for w in words if " " not in w.strip()], limit=5)
+    if pairs:
+        print("Words in your list that look most alike when YOU say them (replace one of a pair if it gets mixed up):")
+        for d, a, b in pairs:
+            print(f"   {a} ~ {b}")
+
+
+def build_library(user, rec):
+    """The sound library: a picture and a fingerprint of every sound as this person makes it."""
+    import enrollment
+    import sound_library
+    print("Building your sound library (how each sound looks when you speak)...")
+    try:
+        print("\n" + sound_library.build_for_profile(enrollment.profile_dir(user), rec) + "\n")
+    except Exception as e:
+        print(f"  could not build the sound library: {e}")
 
 
 def enhance(gray):
@@ -354,6 +382,7 @@ class App:
         print("\nSetup finished. Checking how well each sound is read (this takes a few minutes)...")
         report = enrollment.make_report(self.args.user, self.rec)
         print("\n" + report + "\n")
+        build_library(self.args.user, self.rec)
         self.enroll = None
         self.say("Setup done - you can dictate now (report saved).", 5)
 
@@ -512,7 +541,9 @@ def main():
 
     if args.report:
         import enrollment
-        print(enrollment.make_report(args.user, make_recognizer(args, phrases=False)))
+        rec = make_recognizer(args, phrases=False)
+        print(enrollment.make_report(args.user, rec))
+        build_library(args.user, rec)
         return
     if args.file:
         rec = make_recognizer(args)

@@ -100,6 +100,15 @@ saved in `data\profiles\<name>\`. When the setup is finished, a report
 for that person and which it does not. Sounds made at the back of the mouth
 (/k/, /g/, /ŋ/, /h/) are marked as hard to see for everyone.
 
+**Sound library.** The app then builds the person's sound library from the same
+recordings (`library.png`, `library.txt`, `library.pt` in the profile folder):
+every sound is found in the words and sentences, and for each one the library
+keeps a picture of the person's mouth (the sound-on-its-own clip gives the
+clearest one) and a fingerprint of how the lip reader sees it. `library.txt`
+lists the sounds that look most alike when this person speaks; with `--list`,
+the app prints the list words that look most alike for them, so one of a
+pair can be replaced. To build it again: `.venv\Scripts\python.exe sound_library.py data\profiles\<name>`.
+
 Then tune the model on those recordings (one command, 10-30 minutes):
 ```
 .venv\Scripts\python.exe tools\personalize.py auto data\profiles\<name>\manifest.tsv data\profiles\<name>\model.pth

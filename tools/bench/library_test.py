@@ -19,6 +19,7 @@ import torch
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
 from lib import Models, video_input  # noqa: E402
 from soundlib import pick_library  # noqa: E402
 import sound_library as SL  # noqa: E402
@@ -123,3 +124,38 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def prune_test(lib, npz, vocab, k, log, seeds=20):
+    """List-design check: drop k words, chosen from the most alike pairs, and measure the
+    accuracy of the current --list (untuned, magnet) on the remaining words."""
+    z = np.load(npz)
+    s = 0.9 * z["s"][:, 0] + 0.1 * z["s"][:, 1]
+    w = z["w"]
+    voc = list(z["voc"]) if "voc" in z else vocab
+
+    def acc(keep):
+        keep = sorted(keep)
+        rows = np.isin(w, keep)
+        sv, tv = s[rows][:, keep], np.array([keep.index(x) for x in w[rows]])
+        ref = np.zeros_like(sv)
+        for j in range(len(keep)):
+            ref[tv == j] = sv[tv != j].mean(0)
+        return (np.argmax(sv - ref, 1) == tv).mean()
+
+    def greedy(dist):
+        keep = set(range(len(voc)))
+        while len(keep) > len(voc) - k:
+            best = min(((dist(voc[i], voc[j]), j) for i in keep for j in keep if i < j
+                        and dist(voc[i], voc[j]) is not None))
+            keep.discard(best[1])
+        return keep
+
+    full = acc(range(len(voc)))
+    pers = acc(greedy(lambda a, b: SL.word_distance(lib, a, b)))
+    rng = np.random.default_rng(0)
+    gen = np.mean([acc(greedy(lambda a, b, r=rng.random(): (SL.generic_distance(a, b) or 9) + 1e-3 * hash((a, b, r)) % 997 / 997))
+                   for _ in range(5)])
+    rnd = np.mean([acc(set(rng.choice(len(voc), len(voc) - k, replace=False).tolist())) for _ in range(seeds)])
+    log(f"list of {len(voc)}: {100 * full:.0f}% right; after replacing {k} words chosen by the personal library "
+        f"{100 * pers:.0f}%, by textbook groups {100 * gen:.0f}%, at random {100 * rnd:.0f}%")

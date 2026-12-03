@@ -9,8 +9,9 @@ and for each sound the library keeps
 From the fingerprints it lists which sounds look alike for this person, and can
 warn when two words of a --list look alike for them.
 
-  python tools/sound_library.py <profile_dir> [--weights model.pth]
-writes library.pt, library.png (picture of every sound) and library.txt.
+  python sound_library.py <profile_dir> [--weights model.pth]
+writes library.pt, library.png (picture of every sound) and library.txt. The app
+does this by itself when the setup is finished.
 """
 import os
 import re
@@ -21,8 +22,22 @@ import torch
 from torchaudio.functional import forced_align, merge_tokens
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "bench"))
-from soundlib import word_phones, PHONES  # noqa: E402
+PHONES = ("AA AE AH AO AW AY B CH D DH EH ER EY F G HH IH IY JH K L M N NG OW OY P R S SH T TH UH UW V W Y Z ZH").split()
+_CMU = None
+
+
+def word_phones(w):
+    """ARPAbet sounds of a word (CMU pronouncing dictionary, stress removed); [] if unknown."""
+    global _CMU
+    if _CMU is None:
+        import cmudict
+        _CMU = cmudict.dict()
+    p = _CMU.get(w.lower().strip("'"))
+    return [re.sub(r"\d", "", x) for x in p[0]] if p else []
+
+
+def phones(text):
+    return [ph for w in re.sub(r"[^a-zA-Z' ]+", " ", text).split() for ph in word_phones(w)]
 
 # ARPAbet -> (IPA, example word)
 NAMES = {"P": ("p", "pen"), "B": ("b", "bat"), "M": ("m", "man"), "F": ("f", "fish"), "V": ("v", "van"),
@@ -155,10 +170,15 @@ def dtw(C):
     return float(D[n, m] / L[n, m])
 
 
-def look_alike_sounds(lib, top=12):
-    """pairs of sounds that look most alike for this person, flagged if textbooks call them different."""
+VOWELS = {"AA", "AE", "AH", "AO", "AW", "AY", "EH", "ER", "EY", "IH", "IY", "OW", "OY", "UH", "UW"}
+
+
+def look_alike_sounds(lib, top=12, min_seen=5):
+    """pairs of sounds (consonant with consonant, vowel with vowel, each seen at least min_seen
+    times) that look most alike for this person, flagged if textbooks call them different."""
     ps, S = similarity(lib)
-    pairs = [(S[i, j], ps[i], ps[j]) for i in range(len(ps)) for j in range(i + 1, len(ps))]
+    pairs = [(S[i, j], ps[i], ps[j]) for i in range(len(ps)) for j in range(i + 1, len(ps))
+             if (ps[i] in VOWELS) == (ps[j] in VOWELS) and min(lib[ps[i]]["n"], lib[ps[j]]["n"]) >= min_seen]
     pairs.sort(reverse=True)
     return [(a, b, float(s), GROUP.get(a) == GROUP.get(b)) for s, a, b in pairs[:top]]
 
@@ -198,11 +218,45 @@ def report(lib):
     miss = [p for p in PHONES if p not in lib]
     if miss:
         lines.append("  not seen: " + ", ".join(f"{p}/{NAMES[p][1]}" for p in miss))
-    lines += ["", "Sounds that look most alike when you speak:"]
+    lines += ["", "Sounds that look most alike when you speak (consonants with consonants, vowels with vowels):"]
     for a, b, s, usual in look_alike_sounds(lib):
-        note = "(alike for everyone)" if usual else "<- usually different: try to show this one more clearly"
+        note = "(alike for everyone)" if usual else "<- usually told apart; for you they are close"
         lines.append(f"  {a}/{NAMES[a][1]:8s} ~ {b}/{NAMES[b][1]:8s} {s:.2f}  {note}")
     return "\n".join(lines)
+
+
+def build_for_profile(profile, rec):
+    """Build and save the library of a user's setup recordings with a Recognizer. Returns the report."""
+    rows = [l.rstrip("\n").split("\t") for l in open(os.path.join(profile, "clips.tsv"), encoding="utf-8")
+            if l.strip()]
+    entries, sounds = [], []
+    for name, path, ipa, step, text in rows:
+        if not os.path.exists(path) or (step != "sound" and not text):
+            continue
+        try:
+            lm = rec.pipe.landmarks_detector(path)
+            video = rec.pipe.dataloader.load_data(path, lm)  # (1,T,88,88), normalized model input
+        except Exception as e:  # no face found etc.
+            print(f"  {name}: skipped ({e})")
+            continue
+        crops = ((video[0] * 0.165 + 0.421) * 255).round().clamp(0, 255).to(torch.uint8)  # pictures
+        enc = rec.encode_video(video)
+        if step == "sound":
+            if ipa in IPA2ARPA:  # diphthongs like /ɪə/ have no single ARPAbet sound
+                sounds.append((crops, enc.cpu(), IPA2ARPA[ipa]))
+        else:
+            entries.append((crops, enc.cpu(), text))
+    lib = build(entries, rec.model, rec.tok, sounds)
+    torch.save(lib, os.path.join(profile, "library.pt"))
+    picture(lib, os.path.join(profile, "library.png"))
+    text = report(lib) + f"\n\nPicture of every sound: {os.path.join(profile, 'library.png')}"
+    open(os.path.join(profile, "library.txt"), "w", encoding="utf-8").write(text)
+    return text
+
+
+def load(profile):
+    path = os.path.join(profile, "library.pt")
+    return torch.load(path, weights_only=False) if os.path.exists(path) else None
 
 
 def main():
@@ -211,32 +265,9 @@ def main():
     ap.add_argument("profile")
     ap.add_argument("--weights")
     a = ap.parse_args()
-    sys.path.insert(0, os.path.dirname(HERE))
-    os.chdir(os.path.dirname(HERE))
+    os.chdir(HERE)
     from recognizer import Recognizer
-    rec = Recognizer(weights=a.weights)
-    rows = [l.rstrip("\n").split("\t") for l in open(os.path.join(a.profile, "clips.tsv"), encoding="utf-8")
-            if l.strip()]
-    entries, sounds = [], []
-    for name, path, ipa, step, text in rows:
-        if not os.path.exists(path) or (step != "sound" and not text):
-            continue
-        lm = rec.pipe.landmarks_detector(path)
-        raw = rec.pipe.dataloader.load_data(path, lm, transform=False)  # T,96,96 uint8 mouth crops
-        crops = raw[:, 4:92, 4:92].to(torch.uint8)  # the model's centre 88x88
-        enc = rec.encode_video(((crops.float() / 255 - 0.421) / 0.165).unsqueeze(0))
-        if step == "sound":
-            if ipa in IPA2ARPA:  # diphthongs like /ɪə/ have no single ARPAbet sound
-                sounds.append((crops, enc, IPA2ARPA[ipa]))
-        else:
-            entries.append((crops, enc, text))
-        print(f"  {name}: {text or '/' + ipa + '/'}")
-    lib = build(entries, rec.model, rec.tok, sounds)
-    torch.save(lib, os.path.join(a.profile, "library.pt"))
-    picture(lib, os.path.join(a.profile, "library.png"))
-    text = report(lib)
-    open(os.path.join(a.profile, "library.txt"), "w", encoding="utf-8").write(text)
-    print(text)
+    print(build_for_profile(os.path.abspath(a.profile), Recognizer(weights=a.weights)))
 
 
 if __name__ == "__main__":

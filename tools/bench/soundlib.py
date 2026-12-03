@@ -5,31 +5,15 @@
                             (stands in for the setup recordings when testing on old clips)
   * transform(video, p)     the per-person video calibration (zoom, shift, speed, contrast)
 """
-import re
 from collections import Counter
 
 import torch
 import torch.nn.functional as F
 
-_CMU = None
-PHONES = ("AA AE AH AO AW AY B CH D DH EH ER EY F G HH IH IY JH K L M N NG OW OY P R S SH T TH UH UW V W Y Z ZH").split()
-
-
-def cmu():
-    global _CMU
-    if _CMU is None:
-        import cmudict
-        _CMU = cmudict.dict()
-    return _CMU
-
-
-def word_phones(w):
-    p = cmu().get(w.lower().strip("'"))
-    return [re.sub(r"\d", "", x) for x in p[0]] if p else []
-
-
-def phones(text):
-    return [ph for w in re.sub(r"[^a-zA-Z' ]+", " ", text).split() for ph in word_phones(w)]
+import os
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+from sound_library import PHONES, word_phones, phones  # noqa: E402,F401
 
 
 def pick_library(rows, n=44, min_each=3):
