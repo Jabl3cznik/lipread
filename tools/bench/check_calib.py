@@ -1,6 +1,6 @@
 """What the app's live check (FaceCheck) says at each head angle.
 
-  python tools/bench/check_calib.py <ids file> [--n 12]
+  python tools/bench/check_calib.py <ids file> [--n 12] [--conds "0,0 15,0 0,-20"]
 
 Turns straight-on clips to other angles (face_turn.py) and runs lipread_app.FaceCheck
 over each turned clip as the app does (every 5th frame, fresh history per clip).
@@ -26,7 +26,8 @@ import lipread_app as APP  # noqa: E402
 ids = [l.strip() for l in open(sys.argv[1]) if l.strip()]
 n = int(sys.argv[sys.argv.index("--n") + 1]) if "--n" in sys.argv else 12
 ids = ids[::max(1, len(ids) // n)][:n]
-conds = [(0, 0), (15, 0), (25, 0), (30, 0), (45, 0), (-15, 0), (-30, 0),
+conds = [tuple(int(v) for v in c.split(",")) for c in sys.argv[sys.argv.index("--conds") + 1].split()] \
+    if "--conds" in sys.argv else [(0, 0), (15, 0), (25, 0), (30, 0), (45, 0), (-15, 0), (-30, 0),
          (0, 10), (0, 20), (0, -10), (0, -15), (0, -20), (0, -35), (30, 20)]
 check = APP.FaceCheck()
 clip_med = {c: [] for c in conds}

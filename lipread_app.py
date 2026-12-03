@@ -59,7 +59,8 @@ class FaceCheck:
              camera 15 deg to the side, 0.28 at 30, 0.40 at 45. Words wrong (one take):
              8% straight on, 13% at 15, 16% at 30, 35% at 45.
       tilt = (mouth y - nose y) / (nose y - eye y): 1.09 straight on, 1.46 with the
-             camera 20 deg below, 0.80 with it 20 deg above. Words wrong at 20 deg
+             camera 20 deg below, 0.82 with it 20 deg above (corrected for the turn,
+             see measure()); the medians of single clips straight on: 0.97-1.35. Words wrong at 20 deg
              below / above: 19% / 25%, and 41% at 35 deg below.
     """
 
@@ -95,6 +96,9 @@ class FaceCheck:
         eye_mid_x, eye_y = (kp[0].x + kp[1].x) / 2, (kp[0].y + kp[1].y) / 2
         turn = abs(kp[2].x - eye_mid_x) / (abs(kp[0].x - kp[1].x) or 1e-6)
         tilt = (kp[3].y - kp[2].y) / ((kp[2].y - eye_y) or 1e-6)
+        # a turned face also lowers the tilt (0.90 instead of 1.1 at 25 deg to the side,
+        # with the camera at eye level); without this the camera looked "too high"
+        tilt /= 1 - 0.5 * min(turn, 0.6)
         return turn, tilt, box.width, light
 
     def __call__(self, bgr):
