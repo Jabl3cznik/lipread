@@ -124,6 +124,59 @@ def build(entries, model, tok, sounds=()):
     return lib
 
 
+# ---------------------------------------------------------------------------
+# Word clips built from the library (no extra recording)
+# ---------------------------------------------------------------------------
+def phone_streams(entries, model, tok):
+    """per library clip: (crops, [(phone, start, end)]) in speaking order."""
+    out = []
+    for crops, enc, text in entries:
+        ph = align_phones(model, tok, enc, text)
+        if ph:
+            out.append((crops, ph))
+    return out
+
+
+def word_clip(streams, word, rng, pad=3):
+    """A clip of `word` made of the longest pieces of its sound sequence that the person
+    said in the library (the whole word if they said it). Returns uint8 (T,88,88) or None."""
+    target = word_phones(word)
+    if not target or not streams:
+        return None
+    pieces, i = [], 0
+    while i < len(target):
+        best = []
+        for si, (crops, ph) in enumerate(streams):
+            seq = [p for p, _, _ in ph]
+            for a in range(len(seq)):
+                L = 0
+                while i + L < len(target) and a + L < len(seq) and seq[a + L] == target[i + L]:
+                    L += 1
+                if L and (not best or L > best[0][0]):
+                    best = [(L, si, a)]
+                elif L and L == best[0][0]:
+                    best.append((L, si, a))
+        if not best:  # a sound the library never saw
+            return None
+        L, si, a = best[rng.integers(len(best))]
+        crops, ph = streams[si]
+        pieces.append(crops[ph[a][1]:ph[a + L - 1][2]].float())
+        i += L
+    first_c, first_ph = streams[0]
+    s0 = streams[rng.integers(len(streams))]
+    rest = s0[0][:1].float()  # a resting mouth from the start of a library clip
+    frames = [rest.expand(pad, -1, -1)]
+    for k, piece in enumerate(pieces):
+        if k and len(piece) > 1 and len(frames[-1]) > 1:  # soften the join: 1-frame cross-fade
+            prev = frames[-1]
+            mid = (prev[-1:] + piece[:1]) / 2
+            frames[-1] = prev[:-1]
+            piece = torch.cat([mid, piece[1:]])
+        frames.append(piece)
+    frames.append(rest.expand(pad, -1, -1))
+    return torch.cat(frames).round().clamp(0, 255).to(torch.uint8)
+
+
 def similarity(lib):
     ps = [p for p in PHONES if p in lib]
     F = torch.nn.functional.normalize(torch.stack([lib[p]["fp"] for p in ps]), dim=1)
