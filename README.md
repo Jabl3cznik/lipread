@@ -110,6 +110,25 @@ for that person.
 Other options: `--setup` runs or continues the setup later, `--skip-setup`
 hides it, `--report` remakes the report.
 
+## Tuning for a word list
+
+For list mode (`--list`: commands, names, single words), tune on the list words
+themselves. This doubled single-word accuracy in our tests (41% -> 82%).
+
+1. Make a recording script with every word 8 times, shuffled:
+   ```
+   .venv\Scripts\python.exe tools\word_prompts.py words.txt --times 8 > data\word_prompts.txt
+   ```
+2. Record it: `START.bat --record data\word_prompts.txt` (F9, mouth the word, F9).
+   Use a fresh `data\my_recordings` folder (move old sentence recordings away first).
+3. Tune into a separate model, so free dictation keeps its own:
+   ```
+   .venv\Scripts\python.exe tools\personalize.py auto data\my_recordings\manifest.tsv data\words_model.pth
+   ```
+4. Use it: `START.bat --list words.txt --weights data\words_model.pth`. If a word
+   comes out wrong, F10 and say it again: the takes are read together (2 takes:
+   82% -> 90% on GRID words).
+
 ## Personal tuning with your own sentences
 
 Tuning the model on your own recordings is the biggest accuracy gain we found
@@ -188,11 +207,19 @@ sentences not used for tuning, 2,400 recordings; +-2 points for 51 words, +-5 fo
 | + 3 takes (F10 twice), untuned | 57% | 46% |
 | Tuned on 200 of the person's sentences, one take | 51% | 42% |
 | **Tuned + 2 takes** | **61%** | **51%** |
-| **Tuned + 3 takes** | **65%** (2.0x the plain list) | 50% (5.6x the plain list) |
+| Tuned + 3 takes | 65% | 50% |
+| **Tuned on the list words themselves** (~24 recordings per word, 8 per letter), one take | **82%** (2.0x `--list`) | **57%** (1.5x) |
+| ... + 2 takes | **90%** | **70%** (1.9x) |
+| ... + 3 takes | **92%** | **72%** (1.95x) |
 
-Doubling is reached against the plain list (32% -> 65%, letters 9% -> 51%);
-against `--list` with the magnet correction it is 1.6x (41% -> 65%) and 1.4x for
-letters (37% -> 51%).
+**Single words double** when the lip reader is tuned on recordings of the list
+words themselves (see "Tuning for a word list" below): 41% -> 82% for the 51 GRID
+words in one take, against the current `--list`. Letters are the hardest list
+there is (b/p, c/z and d/t look identical; with three mouth shapes for vowels
+also a/i, g/j and l/n/s): a perfect lip reader could get at most 68-88% of the 25
+letters right, and the tuned app gets 57% in one take and 70-72% with 2-3 takes,
+close to twice the 37% of `--list`. Tuning on sentences helps much less (51% / 42%)
+because the words in sentences are run together and shaped by their neighbours.
 
 **Why single words cannot get much better without a list or repeats.** Several
 sounds look identical on the lips (p/b/m, t/d/n/s/z, k/g/ng/h). Using the CMU

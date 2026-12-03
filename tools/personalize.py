@@ -283,11 +283,13 @@ def cmd_auto(a):
     cmd_prepare(a)
     ids = [l.split("\t")[0] for l in open(a.manifest, encoding="utf-8") if l.strip()]
     ids = [i for i in ids if os.path.exists(os.path.join(a.cache_dir, i + ".pt"))]
-    # check set: about 15% of the sentence clips (word clips are too short to judge by)
+    # check set: about 15% of the sentence clips (word clips are too short to judge by);
+    # a word-list recording (tools/word_prompts.py) has no sentences, so then 15% of all clips
     texts = {l.split("\t")[0]: l.rstrip("\n").split("\t")[2] for l in open(a.manifest, encoding="utf-8") if l.strip()}
     sentences = [i for i in ids if len(texts[i].split()) >= 3]
-    random.Random(0).shuffle(sentences)
-    val = sentences[:max(3, len(sentences) * 15 // 100)]
+    pool = sentences if len(sentences) >= 20 else ids[:]
+    random.Random(0).shuffle(pool)
+    val = pool[:max(3, len(pool) * 15 // 100)]
     train = [i for i in ids if i not in val]
     if len(train) < 20:
         sys.exit(f"Only {len(train)} usable clips - record more before tuning.")
