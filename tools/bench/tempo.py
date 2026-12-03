@@ -23,8 +23,10 @@ from lib import norm, edit_distance  # noqa: E402
 
 
 def resample(video, f):
-    idx = np.round(np.arange(0, len(video) - 0.5, f)).astype(int)
-    return video[np.clip(idx, 0, len(video) - 1)]
+    """video: (channels, frames, h, w) as the reader's data loader gives it."""
+    n = video.shape[1]
+    idx = np.round(np.arange(0, n - 0.5, f)).astype(int)
+    return video[:, np.clip(idx, 0, n - 1)]
 
 
 def main():
