@@ -175,6 +175,7 @@ reader **more evidence** (a second take) and **fewer things to tell apart**
 |---|---|
 | Free dictation, one take, untuned (238 webcam clips) | 31.9% |
 | ... tuning the search weights / subtracting the decoder's internal language model | 32.0% (no gain) |
+| ... re-ranking the 40 best sentences with a local LLM (Qwen2.5 0.5B / 1.5B, weights fit leaving one person out) | 32.5% -> 32.0% / 30.9% (small gain; not built in: 3 GB model, slow on a laptop CPU) |
 | **Two takes of the same sentence (F10)**, same person, 23 sentences | 10.2% -> **7.1%** |
 | Three takes (two people), 24 sentences | 14.0% -> **4.6%** |
 | Person A tuned + two takes, 23 sentences not used for tuning | 15.4% (one take) -> **6.3%** |
