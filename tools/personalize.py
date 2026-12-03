@@ -323,8 +323,42 @@ def cmd_auto(a):
     a.train_ids, a.val_ids = os.path.join(folder, "train_ids.txt"), os.path.join(folder, "val_ids.txt")
     open(a.train_ids, "w").write("\n".join(train) + "\n")
     open(a.val_ids, "w").write("\n".join(val) + "\n")
-    cmd_train(a)
+    runs = max(1, getattr(a, "runs", 1))
+    if runs == 1:
+        cmd_train(a)
+    else:
+        average_runs(a, runs)
     print(f"\nDone. The app will use {a.out} automatically for this user.")
+
+
+def average_runs(a, runs):
+    """Train `runs` times (seeds 0..runs-1) and average the weights. With ~90 setup clips one
+    run is a lottery: three seeds gave 10.2% / 10.6% / 12.2% (another split: 10.2% / 11.0%
+    / 13.4%) words wrong on the same test; the average of the three weights reads like a
+    typical run (10.2%), so nobody gets the unlucky one (README, "Sound library")."""
+    blend, out = a.blend, a.out
+    stem = os.path.splitext(out)[0]
+    parts = []
+    for k in range(runs):
+        print(f"\n--- tuning run {k + 1} of {runs} (seed {k}) ---", flush=True)
+        a.seed, a.blend, a.out = k, 1.0, f"{stem}_run{k}.pth"
+        cmd_train(a)
+        parts.append(a.out)
+    a.blend, a.out = blend, out
+    sds = [torch.load(p, map_location="cpu", weights_only=False) for p in parts]
+    avg = {k: (sum(s[k] for s in sds) / len(sds)) if sds[0][k].is_floating_point() else sds[0][k] for k in sds[0]}
+    for p in parts:
+        os.remove(p)
+    if blend is None or blend >= 1:
+        torch.save(avg, out)
+        print(f"saved {out}: average of {runs} runs")
+        return
+    original = load_pipeline().model.model.state_dict()
+    torch.save(avg, stem + "_full.pth")
+    torch.save({k: ((1 - blend) * original[k] + blend * v) if v.is_floating_point() else v
+                for k, v in avg.items()}, out)
+    print(f"saved {out}: average of {runs} runs, {blend:.0%} tuned + {1 - blend:.0%} original "
+          f"(unblended copy: {stem}_full.pth)")
 
 
 def main():
@@ -334,6 +368,7 @@ def main():
     tr = sub.add_parser("train"); tr.add_argument("cache_dir"); tr.add_argument("train_ids"); tr.add_argument("val_ids"); tr.add_argument("out")
     au = sub.add_parser("auto", help="prepare, split and train from one manifest")
     au.add_argument("manifest"); au.add_argument("out")
+    au.add_argument("--runs", type=int, default=3, help="train this many times (different seeds) and average the weights: steadier results, takes longer")
     for p in (tr, au):
         p.add_argument("--epochs", type=int, default=15); p.add_argument("--lr", type=float, default=5e-5)
         p.add_argument("--ctc-weight", type=float, default=0.1); p.add_argument("--patience", type=int, default=3)
