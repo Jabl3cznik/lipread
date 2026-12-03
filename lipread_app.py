@@ -125,6 +125,58 @@ class FaceCheck:
         return True, "Ready"
 
 
+class LiveFaces:
+    """Finds the face points of each frame while the person is still recording, in a
+    background thread, so the reader does not have to after the key is pressed (about
+    1.5-2 s of a 6 s reading). Same detector and settings as the reader's own
+    (pipelines/detectors/mediapipe), on the same gray pixels that are written to the clip."""
+
+    def __init__(self):
+        from pipelines.detectors.mediapipe.detector import LandmarksDetector
+        self.det = LandmarksDetector()
+        self.q = queue.Queue()
+        self.found = {}
+        self.n = 0
+        self.lock = threading.Lock()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def add(self, gray):
+        """Queue one recorded frame; returns its key."""
+        self.n += 1
+        self.q.put((self.n, gray))
+        return self.n
+
+    def _run(self):
+        while True:
+            key, gray = self.q.get()
+            try:
+                rgb = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+                lm = self.det.detect([rgb], self.det.full_range_detector)[0]
+            except Exception:
+                lm = None
+            with self.lock:
+                self.found[key] = lm
+            self.q.task_done()
+
+    def take(self, keys, timeout=5.0):
+        """Face points for these frames (waits for the last ones), or None to let the
+        reader find them itself (not finished in time, or no face in any frame)."""
+        end = time.time() + timeout
+        while time.time() < end:
+            with self.lock:
+                if all(k in self.found for k in keys):
+                    break
+            time.sleep(0.01)
+        with self.lock:
+            out = [self.found.get(k, "missing") for k in keys]
+            for k in list(self.found):
+                if k <= max(keys, default=0):
+                    del self.found[k]
+        if any(isinstance(o, str) for o in out) or all(o is None for o in out):
+            return None
+        return out
+
+
 # ----------------------------------------------------------------------------
 # Recording helpers
 # ----------------------------------------------------------------------------
@@ -362,7 +414,8 @@ class App:
         self.recording = False
         self.again_take = False   # the current recording is another take of the last utterance
         self.last_typed = ""      # what was typed for the last utterance (replaced after an F10 take)
-        self.frames = []
+        self.frames, self.frame_keys = [], []
+        self.faces = None if getattr(args, "no_live_faces", False) else LiveFaces()
         self.jobs = queue.Queue()
         self.busy = 0
         self.tmpdir = tempfile.mkdtemp(prefix="lipread_")
@@ -395,7 +448,7 @@ class App:
         if self.enroll and self.enroll.finished:
             return
         if not self.recording:
-            self.frames = []
+            self.frames, self.frame_keys = [], []
             self.recording = True
         elif self.enroll:
             self.recording = False
@@ -408,13 +461,14 @@ class App:
         else:
             self.recording = False
             frames, self.frames = self.frames, []
+            keys, self.frame_keys = self.frame_keys, []
             if not frames or frames[-1][0] - frames[0][0] < MIN_SECONDS:
                 print("Too short - mouth at least one full second.")
             elif self.sentences:
                 self._save_training_clip(frames)
             else:
                 self.busy += 1
-                self.jobs.put((frames, self.again_take))
+                self.jobs.put((frames, keys, self.again_take))
             self.again_take = False
 
     def _save_training_clip(self, frames):
@@ -440,20 +494,28 @@ class App:
     def _worker(self):
         n = 0
         while True:
-            frames, again = self.jobs.get()
+            frames, keys, again = self.jobs.get()
             try:
                 n += 1
                 path = os.path.join(self.tmpdir, f"clip{n}.mp4")
-                write_clip(retime_to_fps(frames), path)
+                picked = retime_to_fps([(t, i) for i, (t, _) in enumerate(frames)])
+                write_clip([frames[i][1] for i in picked], path)
                 t = time.time()
+                # face points found while recording (None: the reader finds them itself)
+                lms = self.faces.take([keys[i] for i in picked]) if self.faces and len(keys) == len(frames) else None
                 if again and self.rec.takes:
-                    raw, from_book = self.rec.again(path)
+                    raw, from_book = self.rec.again(path, landmarks=lms)
                 else:
-                    raw, from_book = self.rec.transcribe(path)
+                    raw, from_book = self.rec.transcribe(path, landmarks=lms)
                 text = raw if from_book else self.cleanup(raw)
                 note = ("  [list]" if self.args.list else "  [phrasebook]") if from_book else ""
                 takes = f"  [{len(self.rec.takes)} takes]" if again else ""
                 print(f"RAW: {raw}\nTYPED: {text}{note}{takes}   ({time.time() - t:.1f}s)")
+                from recognizer import UNSURE
+                conf = getattr(self.rec, "confidence", None)
+                if conf is not None and conf < UNSURE and not from_book and self.args.again_key:
+                    key = self.args.again_key.strip("<>").upper()
+                    self.say(f"Not sure ({conf:.0%}) - press {key} and mouth it again", 4)
                 alts = [a for a in self.rec.alternatives if a != raw][:4]
                 if alts:
                     print("  other guesses: " + " | ".join(alts))
@@ -496,7 +558,10 @@ class App:
             i += 1
             if self.recording:
                 gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                self.frames.append((now, enhance(gray) if self.args.enhance else gray))
+                gray = enhance(gray) if self.args.enhance else gray
+                self.frames.append((now, gray))
+                if self.faces and not self.enroll and not self.sentences:
+                    self.frame_keys.append(self.faces.add(gray))
 
             view = cv2.flip(frame, 1)  # mirror only the preview, never the recording
             color = (0, 200, 0) if ok else (0, 140, 255)
@@ -556,6 +621,9 @@ def main():
     ap.add_argument("--cleanup-model", default="qwen3:4b", help="Ollama model used by --cleanup")
     ap.add_argument("--enhance", action="store_true", help="contrast boost for dim rooms")
     ap.add_argument("--fast", action="store_true", help="about 2.7x quicker, slightly less accurate")
+    ap.add_argument("--no-live-faces", action="store_true",
+                    help="find the face after recording instead of during it (slower reading; for weak computers "
+                         "that drop camera frames)")
     ap.add_argument("--no-turn-back", action="store_true",
                     help="do not turn a face seen from the side (camera 40+ degrees beside you) back to the front")
     ap.add_argument("--mirror", action="store_true",
