@@ -15,3 +15,4 @@ six
 sentencepiece
 pynput
 ollama
+cmudict==1.1.3
