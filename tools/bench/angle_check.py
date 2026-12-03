@@ -3,7 +3,7 @@
   python tools/bench/angle_check.py real <ids file> [<ids file> ...]
   python tools/bench/angle_check.py turned <ids file> [--n 4]
 
-real:   median yaw / pitch of every clip (data/ds/webcam/<id>.mkv) -> data/bench/angles.json
+real:   median yaw / pitch of every clip (data/ds/webcam/<id>.mkv) -> data/bench/real_angles.json
 turned: renders clips at known angles and measures them again: does the measured
         change match the intended one?
 """
@@ -37,7 +37,7 @@ if sys.argv[1] == "real":
         y, p, f = median_angles(T.read_app_frames(f"data/ds/webcam/{cid}.mkv"))
         out[cid] = (float(y), float(p))
         print(f"{cid}: yaw {y:+.1f} pitch {p:+.1f}", flush=True)
-    json.dump(out, open("data/bench/angles.json", "w"))
+    json.dump(out, open("data/bench/real_angles.json", "w"))
     for pre in sorted({c.split("_")[0] for c in out}):
         v = np.array([out[c] for c in out if c.startswith(pre)])
         print(f"{pre}: yaw median {np.median(v[:, 0]):+.1f} (5-95%: {np.percentile(v[:, 0], 5):+.1f} .. "
