@@ -113,11 +113,12 @@ hides it, `--report` remakes the report.
 ## Tuning for a word list
 
 For list mode (`--list`: commands, names, single words), tune on the list words
-themselves. This doubled single-word accuracy in our tests (41% -> 82%).
+themselves. This doubled single-word accuracy in our tests (41% -> 87%).
 
-1. Make a recording script with every word 8 times, shuffled:
+1. Make a recording script with every word 20 times, shuffled (8 times also works,
+   but look-alike words gain a lot from more: letters 57% at 8, 66% at ~22):
    ```
-   .venv\Scripts\python.exe tools\word_prompts.py words.txt --times 8 > data\word_prompts.txt
+   .venv\Scripts\python.exe tools\word_prompts.py words.txt --times 20 > data\word_prompts.txt
    ```
 2. Record it: `START.bat --record data\word_prompts.txt` (F9, mouth the word, F9).
    Use a fresh `data\my_recordings` folder (move old sentence recordings away first).
@@ -127,7 +128,7 @@ themselves. This doubled single-word accuracy in our tests (41% -> 82%).
    ```
 4. Use it: `START.bat --list words.txt --weights data\words_model.pth`. If a word
    comes out wrong, F10 and say it again: the takes are read together (2 takes:
-   82% -> 90% on GRID words).
+   87% -> 93% on GRID words, letters 66% -> 78%).
 
 ## Personal tuning with your own sentences
 
@@ -208,18 +209,22 @@ sentences not used for tuning, 2,400 recordings; +-2 points for 51 words, +-5 fo
 | Tuned on 200 of the person's sentences, one take | 51% | 42% |
 | **Tuned + 2 takes** | **61%** | **51%** |
 | Tuned + 3 takes | 65% | 50% |
-| **Tuned on the list words themselves** (~24 recordings per word, 8 per letter), one take | **82%** (2.0x `--list`) | **57%** (1.5x) |
-| ... + 2 takes | **90%** | **70%** (1.9x) |
-| ... + 3 takes | **92%** | **72%** (1.95x) |
+| Tuned on the list words themselves, 8 recordings per letter, one take | 82% | 57% |
+| ... + 2 / 3 takes | 90% / 92% | 70% / 72% |
+| **Tuned on the list words, ~22 recordings per letter, one take** | **87%** (2.1x `--list`) | **66%** (1.8x) |
+| **... + 2 takes (F10 once)** | **93%** | **78%** (2.1x) |
+| ... + 3 takes | 95% | 86% |
 
 **Single words double** when the lip reader is tuned on recordings of the list
-words themselves (see "Tuning for a word list" below): 41% -> 82% for the 51 GRID
+words themselves (see "Tuning for a word list" below): 41% -> 87% for the 51 GRID
 words in one take, against the current `--list`. Letters are the hardest list
-there is (b/p, c/z and d/t look identical; with three mouth shapes for vowels
-also a/i, g/j and l/n/s): a perfect lip reader could get at most 68-88% of the 25
-letters right, and the tuned app gets 57% in one take and 70-72% with 2-3 takes,
-close to twice the 37% of `--list`. Tuning on sentences helps much less (51% / 42%)
-because the words in sentences are run together and shaped by their neighbours.
+there is (b/p, c/z and d/t look identical on the lips): the tuned app gets 66% in
+one take and 78% when the letter is said a second time (F10), 2.1x the 37% of
+`--list`. More recordings per word help: 8 per letter gave 57%, ~22 gave 66%.
+Before tuning, only a quarter of the letter mistakes were true look-alikes
+(b/p, c/d/t/z, l/n/s); the rest (f/m, g/c, u/q...) were learnable, which is why
+tuning helps so much. Tuning on sentences helps much less (51% / 42%) because the
+words in sentences are run together and shaped by their neighbours.
 
 **Why single words cannot get much better without a list or repeats.** Several
 sounds look identical on the lips (p/b/m, t/d/n/s/z, k/g/ng/h). Using the CMU
@@ -397,6 +402,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | Alt opens the menu bar in many Windows programs | default hotkey is F9 |
 | One reading per utterance; a wrong reading can only be retyped | F10 reads another take of the same utterance together with the first and replaces the text |
 | (this repo) `pipelines/data/` was missing from git because `.gitignore` had `data/` | restored; the ignore rule is now `/data/` |
+| Tuning only on sentences; single words gained little (41% -> 51%) | `tools/word_prompts.py` + tuning on the list words: 41% -> 87% (letters 37% -> 66%, 78% with F10) |
 | (this repo) tuning cached a 30 MB table per clip and needed ~11 GB of memory | only the needed part is kept: ~0.5 MB per clip, 5.5 GB peak |
 
 ## Licenses
