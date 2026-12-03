@@ -54,14 +54,14 @@ class FaceCheck:
     narrower, and "Move closer" would be the wrong advice.
 
     Thresholds come from straight-on recordings turned to other angles
-    (tools/bench/angle_sweep.py, tools/bench/check_calib.py; README "Off-camera"):
+    (tools/bench/angle_sweep.py, tools/bench/check_calib.py; README "Facing the camera from an angle"):
       turn = |nose x - eye middle x| / eye distance: 0.05 straight on, 0.17 with the
              camera 15 deg to the side, 0.28 at 30, 0.40 at 45. Words wrong (one take):
-             8% straight on, 13% at 15, 16% at 30, 35% at 45.
+             16% straight on, 15% at 15, 23% at 30, 56% at 45 (35% turned back).
       tilt = (mouth y - nose y) / (nose y - eye y): 1.09 straight on, 1.46 with the
              camera 20 deg below, 0.82 with it 20 deg above (corrected for the turn,
-             see measure()); the medians of single clips straight on: 0.97-1.35. Words wrong at 20 deg
-             below / above: 19% / 25%, and 41% at 35 deg below.
+             see measure()); single clips straight on: 0.97-1.35. Words wrong with the
+             camera 20 deg below / above: 25% / 30%, and 47% at 35 deg below.
     """
 
     WINDOW = 10
