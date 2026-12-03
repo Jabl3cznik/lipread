@@ -21,10 +21,13 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
    fix that first.
 2. Click into the program you want to type in (Notepad, Word, a browser...).
 3. Press **F9**, mouth a sentence slowly and clearly, press **F9** again.
-4. A second or two later the text is typed at your cursor.
+4. About 3-4 seconds later (on a 4-core laptop) the text is typed at your cursor.
 5. **Not right? Press F10, mouth the same thing again, press F10.** Both takes are
    read together and the typed text is replaced. You can do it again for a third
    take. This is the biggest accuracy gain for one sentence (see results).
+   When the lip reader is unsure of a reading, the camera window says
+   **"Not sure - press F10 and mouth it again"**: three in four of those readings
+   are wrong, while the others are mostly right (see "Speed and unsure readings").
 6. To quit: click the camera window and press **Q**.
 
 The black window shows `RAW` (what the lip reader saw) and `TYPED` (what was
@@ -34,6 +37,8 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 |---|---|
 | `--hotkey "<alt>"` | use another hotkey |
 | `--fast` | about 2.7x quicker, slightly less accurate |
+| `--full-precision` | do not use the 8-bit model (1.6x slower, same accuracy in tests) |
+| `--no-live-faces` | find the face after recording instead of during it (for very slow computers) |
 | `--no-turn-back` | do not turn a face seen from the side (45 deg) back to the front before reading |
 | `--cleanup` | let an AI (Ollama, installed separately) fix the text - off by default, it did not help in tests |
 | `--user Anna` | use Anna's profile (her setup recordings and tuned model) |
@@ -528,6 +533,7 @@ Setup tuning helps two takes a little and list words a little, and costs one
 take about two points (6 words of 254, within the +-3-4 point noise); the large
 single-word gain still needs the list words recorded (`tools/word_prompts.py`).
 A reading took 6.0 s on this 4-core machine and an F10 reading 8.2 s on average
+(before the 8-bit model and live face finding; now ~3.5 s and ~5 s, see "Speed")
 (re-scoring all candidates of both takes adds ~2 s). The replay also found that
 `--file` read 30 fps videos as if they were 25 fps (speech 20% slow): 12.2% words
 wrong vs 10.2% for the same videos recorded by the app. `--file` now re-times
@@ -604,6 +610,50 @@ shown, 12 clips of both people (`tools/bench/check_calib.py`):
 | 10 / 20 deg above | "Camera too high" 14% / 52% |
 | 10 / 15 / 20 / 35 deg below | "Camera too low" 26% / 52% / 84% / 82% |
 
+### Speed and unsure readings
+
+**Speed.** On a 4-core laptop CPU a reading took about 6 s after the key press:
+finding the face in every frame 1.5-2 s, cutting out the mouth 0.5 s, the video
+network 0.5 s and the search for the best sentence (beam search with the language
+model) 4-8 s. Two changes, both with no measurable loss:
+
+* **8-bit model** (int8 weights for the network's Linear layers, PyTorch dynamic
+  quantization; `--full-precision` turns it off). 69 test clips (`tools/bench/speed.py`):
+
+  | | One take, A / B | F10, A | Time one take / F10 |
+  |---|---|---|---|
+  | full precision | 11.0% / 28.2% | 5.5% | 4.3 s / 5.7 s |
+  | **8-bit** | 11.0% / 25.8% | 4.7% | **2.7 s / 3.5 s** |
+  | smaller search (beam 20 instead of 40) | 12.6% / 29.0% | 5.5% | 2.5 s / 4.1 s |
+
+  Through the whole app (`tools/bench/replay.py`, person A, setup-tuned): one take
+  12.6% -> 11.4%, F10 4.7% -> 5.5%, list words 69% -> 68% (F10 82% -> 81%), all
+  within the +-1 point (2 words) noise; a reading 5.9 s -> 4.7 s, F10 8.4 s -> 6.2 s.
+* **The face is found while you are still mouthing** (`LiveFaces`): each recorded
+  frame goes to the same face detector in a background thread, so the reader does not
+  wait for it after the key press. Same 69 clips (`tools/bench/live_faces_check.py`):
+  15.6% words wrong with the face found in the written clip, 15.9% found during
+  recording (11 clips read differently, in both directions); 1.1 s less per reading.
+
+Together a reading now takes about **3.5 s** after the key press (F10 about 5 s), from 6 s and 8.4 s.
+
+**Unsure readings.** How sure the lip reader is shows in its own 40 best guesses: if
+most of their probability (softmax of the scores) is on guesses with the same words as
+the answer, it is usually right. Below 50% agreement the app suggests F10 (one take,
+free dictation; `Recognizer.confidence`, `UNSURE`). The threshold was chosen on 169
+webcam clips and checked on the 69 test clips:
+
+| Clips (untuned model) | Readings flagged | Flagged that were wrong | Words wrong, flagged / not flagged |
+|---|---|---|---|
+| 169 (threshold chosen here) | 50% | 90% | 50% / 25% |
+| person A, 46 test clips | 26% | 75% | 26% / **4%** |
+| person B, 23 test clips | 30% | 86% | 41% / 13% |
+
+So a reading that is *not* flagged is usually right, and a flagged one is worth a
+second take. With a setup-tuned model fewer readings are flagged (A: 15%, 86% of them
+wrong). This is measured on the n-best lists of earlier test runs, not yet on people
+using the hint.
+
 ### Re-running the tests
 
 ```
@@ -618,6 +668,7 @@ python tools/bench/library_test.py webcam|grid ...                        # soun
 python tools/bench/calibrate.py ...                                       # video calibration from the library
 python tools/bench/angle_sweep.py data/bench/angles.json "0,0 30,0 45,0 0,-20" [--front]   # off-camera angles
 python tools/bench/front_gate.py ; python tools/bench/check_calib.py <ids>              # turn-back gate, live check
+python tools/bench/speed.py base q8all beam20 ; python tools/bench/live_faces_check.py   # speed
 ```
 
 Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<text>`.
@@ -637,6 +688,8 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | (this repo) `pipelines/data/` was missing from git because `.gitignore` had `data/` | restored; the ignore rule is now `/data/` |
 | Tuning only on sentences; single words gained little (41% -> 51%) | `tools/word_prompts.py` + tuning on the list words: 41% -> 87% (letters 37% -> 66%, 78% with F10) |
 | Setup recordings only made a text report | sound library: picture + fingerprint of every sound per person, look-alike words named in `--list`, visual-only tuning of the setup, 3 runs averaged, blended 70/30 with the original (through the app: two takes 5.5% -> 4.7%, list words 65% -> 69%) |
+| A reading took ~6 s on a laptop CPU | 8-bit model + face found during recording: ~3.5 s, same accuracy |
+| No hint when a reading is probably wrong | "Not sure - press F10" when the 40 best guesses disagree (3 in 4 flagged readings are wrong) |
 | (this repo) `--file` read 30 fps phone/camera videos as 25 fps | re-timed to 25 fps in gray: 12.2% -> 11.0% words wrong |
 | (this repo) tuning cached a 30 MB table per clip and needed ~11 GB of memory | only the needed part is kept: ~0.5 MB per clip, 5.5 GB peak |
 
