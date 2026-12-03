@@ -114,7 +114,10 @@ Then tune the model on those recordings (one command, 10-30 minutes):
 .venv\Scripts\python.exe tools\personalize.py auto data\profiles\<name>\manifest.tsv data\profiles\<name>\model.pth
 ```
 From then on the app loads `data\profiles\<name>\model.pth` automatically
-for that person.
+for that person. Because the setup mixes single words with sentences, `auto`
+tunes only the visual part of the model on it (how the person's lips look, not
+which sentences they say); in tests this raised single words from 65% to 75%
+right, while tuning the whole model on the same recordings gained nothing.
 
 Other options: `--setup` runs or continues the setup later, `--skip-setup`
 hides it, `--report` remakes the report.
@@ -406,6 +409,55 @@ e.g. "Jerry Seinfeld", "Martin Luther King", "Hamilton and Madison"):
 Single names said on their own (June, Kent) were both missed. Typical name
 errors: Kennedy -> "Canada", Chuck -> "John", Madison -> "medicine".
 
+### The personal sound library (setup recordings)
+
+Tested on person A's webcam clips. No one here recorded the actual setup, so
+each person's library was made from their own clips: the 44 sentences that
+together cover every English sound at least 3 times (all 39 sounds of the CMU
+dictionary; OY and ZH only 1-2 times), plus 44 single words cut from them,
+like the setup's word + sentence per sound. Testing used other sentences
+(23 sentences x 2 takes, ~250 words, so +-3-4 points).
+
+**1. Does the library know which words look alike for this person?** The
+library's fingerprints predict which word pairs the current `--list` mixes up
+for that person, better than the textbook look-alike groups:
+
+| Person, list | the 5% most alike pairs by the personal library hold | by the textbook groups | random |
+|---|---|---|---|
+| Person A, 63 webcam words | **24%** of all mix-ups | 7% | 0% |
+| GRID speaker, 51 words | **21%** | 14% | 6% |
+
+Dropping the words the library flags from a list helps more than dropping the
+textbook's picks: person A 65% -> 69% (6 of 63 words dropped; textbook 65%,
+random 67%), GRID 41% -> 47% (5 of 51; textbook 45%, random 43%). That is why
+`--list` now names the most alike words.
+
+**2. Tuning on the library:**
+
+| Tuned on (person A) | Free dictation, one take | Two takes (F10) | Single words, one take | Single words, two takes |
+|---|---|---|---|---|
+| nothing | **10.2%** | 7.1% | 65% | 76% |
+| 98 sentences, whole model | 15.4% | **6.3%** | 68% | 79% |
+| 98 sentences, visual part only | 13.0% | **6.3%** | 66% | 76% |
+| library (44 sentences + 44 words), whole model | 10.2% (gained nothing) | 7.1% | 65% | 76% |
+| **library (44 sentences + 44 words), visual part only** | 12.6% | 7.1% | **75%** | **84%** |
+| library sentences only, visual part only | 16.5% | **6.3%** | 69% | 77% |
+
+- For single words, the library with visual-only tuning is the best of all
+  (65% -> 75%, 84% with F10), without recording the list words themselves.
+- For free dictation of these short everyday sentences, no tuning beat the
+  untuned model in one take; tuning on sentences helps when a second take is
+  read with it (7.1% -> 6.3%). (On the harder, varied webcam sentences, tuning
+  on 114 clips did help: 27.6% -> 18.7%, table above.)
+- Tuning the whole model on the word + sentence mix gained nothing - its check
+  loss never improved - so `personalize.py auto` now tunes only the visual part
+  when a quarter or more of the clips are single words.
+
+**3. Calibrating the video to the library** (zoom, position, speed and contrast
+chosen so the lip reader fits the library's known text best, no training): no
+gain - person A 10.2% -> 10.6%, person B 23.4% -> 31.5%. The face tracker already
+frames the mouth the way the model expects, so this is not used.
+
 ### Re-running the tests
 
 ```
@@ -415,6 +467,9 @@ python tools/bench/sentences.py report data/bench/nbest.json              # WER,
 python tools/bench/fusion.py data/cache/base data/bench/nbest.json        # several takes
 python tools/bench/phrasebook.py matrix ... ; python tools/bench/phrasebook.py eval ...
 python tools/bench/listmode.py scores ... ; python tools/bench/grid_words.py scores ...
+python tools/bench/webcam_words.py cut|scores|eval ...                   # words cut from webcam sentences
+python tools/bench/library_test.py webcam|grid ...                        # sound library look-alike check
+python tools/bench/calibrate.py ...                                       # video calibration from the library
 ```
 
 Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<text>`.
@@ -432,6 +487,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | One reading per utterance; a wrong reading can only be retyped | F10 reads another take of the same utterance together with the first and replaces the text |
 | (this repo) `pipelines/data/` was missing from git because `.gitignore` had `data/` | restored; the ignore rule is now `/data/` |
 | Tuning only on sentences; single words gained little (41% -> 51%) | `tools/word_prompts.py` + tuning on the list words: 41% -> 87% (letters 37% -> 66%, 78% with F10) |
+| Setup recordings only made a text report | sound library: picture + fingerprint of every sound per person, look-alike words named in `--list`, visual-only tuning of the setup (single words 65% -> 75%) |
 | (this repo) tuning cached a 30 MB table per clip and needed ~11 GB of memory | only the needed part is kept: ~0.5 MB per clip, 5.5 GB peak |
 
 ## Licenses
