@@ -17,7 +17,8 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
 ## Use
 
 1. Wait for the camera window. The text at the top must say **Ready** (green).
-   If it shows an orange message ("Too dark", "Move closer", ...), fix that first.
+   If it shows an orange message ("Too dark", "Move closer", "Camera too low", ...),
+   fix that first.
 2. Click into the program you want to type in (Notepad, Word, a browser...).
 3. Press **F9**, mouth a sentence slowly and clearly, press **F9** again.
 4. A second or two later the text is typed at your cursor.
@@ -33,6 +34,7 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 |---|---|
 | `--hotkey "<alt>"` | use another hotkey |
 | `--fast` | about 2.7x quicker, slightly less accurate |
+| `--no-turn-back` | do not turn a face seen from the side (45 deg) back to the front before reading |
 | `--cleanup` | let an AI (Ollama, installed separately) fix the text - off by default, it did not help in tests |
 | `--user Anna` | use Anna's profile (her setup recordings and tuned model) |
 | `--enhance` | contrast boost for dim rooms |
@@ -76,7 +78,12 @@ is still dictated normally.
 ## Tips for good results
 
 - Light **in front** of your face, not behind you.
-- Camera at **eye level**, face filling a good part of the picture.
+- Camera at **eye level**, face filling a good part of the picture. You can sit to
+  the side of the camera if you turn your face to it, but keep it within about 30
+  degrees: from 45 degrees to the side, or with the camera 20 degrees above or below
+  your eyes (a laptop on your lap, a webcam on a tall monitor), it makes 1.5-3x more
+  errors (see "Facing the camera from an angle"). The live check tells you when:
+  "Turn your face straight to the camera", "Camera too low", "Camera too high".
 - Mouth clearly and a little slower than normal. Pause before and after.
 - Sentences of at least one second. Very short words alone are hard.
 
@@ -526,6 +533,77 @@ A reading took 6.0 s on this 4-core machine and an F10 reading 8.2 s on average
 wrong vs 10.2% for the same videos recorded by the app. `--file` now re-times
 such files in gray like the app: 11.0%.
 
+### Facing the camera from an angle (camera beside, above or below)
+
+People often face the camera from an angle: a webcam on a second screen, a laptop on
+the lap (camera below the face), a webcam clipped on a tall monitor (above). All test
+recordings here are straight on (MediaPipe measures the people at yaw -3 to -6 deg and
+pitch -4 to -10 deg), so side views were **simulated**: `face_turn.py` finds the 3D face
+mesh in every frame, turns it by a yaw (camera to the side) and pitch (camera above /
+below) and warps the picture to it, and the turned clips were read by the app's own
+`Recognizer` exactly as recorded clips are (`tools/bench/angle_sweep.py`; person A: 23
+sentences x 2 takes and the 254 single words cut from them, person B: 23 sentences, no
+personal tuning). MediaPipe measures the turned clips at 0.7x the yaw and 0.9x the pitch
+(`tools/bench/angle_check.py`), and the face tracker never failed. Limits: the lips are
+the person's real pixels seen from a new angle, but what a real side view shows that a
+front view never saw (the far side of the lips) is missing, so **real side views are
+likely harder than these numbers**; 60 deg was dropped because the simulation breaks
+down there (the face was lost in 24% of frames).
+
+| Camera position (yaw, pitch) | One take, words wrong (A / B) | F10, A | List words right, A |
+|---|---|---|---|
+| straight on (0, 0) | 16.1% (10.2 / 28.2) | 5.5% | 64% |
+| 15 deg to the side (15, 0) | 15.3% (13.0 / 20.2) | 5.5% | 64% |
+| 30 deg to the side (30, 0) | 23.3% (21.3 / 27.4) | 5.5% | 62% |
+| 30 deg to the other side (-30, 0) | 24.3% (16.5 / 40.3) | 9.4% | 62% |
+| 45 deg to the side (45, 0) | 56.3% (40.9 / 87.9) | 23.6% | 43% |
+| ... read with the face turned back (app default now) | **34.9%** (23.2 / 58.9) | **8.7%** | 49% |
+| 20 deg above (0, 20) | 29.6% (25.6 / 37.9) | 7.1% | 57% |
+| 20 deg below (0, -20) | 24.6% (20.9 / 32.3) | 8.7% | 57% |
+| 35 deg below (0, -35) | 47.1% (42.9 / 55.6) | 29.1% | 48% |
+| 30 deg to the side and 20 above (30, 20) | 31.0% (28.7 / 35.5) | 18.9% | 56% |
+
+Up to 15-30 deg to the side the app reads nearly as well as straight on (F10 unchanged);
+camera height matters more than the side: 20 deg above or below costs 9-14 points on one
+take, and the far angles (45 deg to the side, 35 below) break it.
+
+**Turning the face back to the front.** `Recognizer(frontalize=True)` (on in the app;
+`--no-turn-back` turns it off) fits the still parts of the face (forehead, nose, eye
+corners, cheekbones) to an average straight-on face made from person A's *training*
+clips (`tools/bench/make_front_mesh.py`) and renders the clip from the front before
+reading it. Reading every clip of the sweep turned back again (`--front`): a large gain
+at 45 deg to the side (56.3% -> 34.9%, 90% interval of the gain 14-29 points), nothing
+clear at 15 / 30 deg or below the face, and a loss when the camera is above (20 above:
+29.6% -> 36.5%; 30 side + 20 above: 31.0% -> 52.9%). So the app turns a face back only
+when its measured yaw is at least 25 deg (`FRONT_MIN_YAW`, `tools/bench/front_gate.py`),
+never for the height alone:
+
+| Turn back... | All angles, words wrong | straight on | 45 to the side | 30 side + 20 above |
+|---|---|---|---|---|
+| never | 30.4% | 16.1% | 56.3% | 31.0% |
+| always | 31.8% | 14.0% | 34.9% | 52.9% |
+| when the yaw is >= 25 deg (app) | **27.6%** | 16.1% | 34.9% | 30.2% |
+
+The gate was chosen on these same clips (the measured yaw separates the angles cleanly:
+straight on -4..+7, 30 deg -14..-24, 30 side + 20 above -16..-26, 45 deg -25..-37), so
+treat it as a sensible setting rather than a proven gain. The check costs ~0.3 s per
+reading; turning back, when it happens, ~5 s more.
+
+**The live check.** It used to look only at the side turn, and with the camera 45 deg to
+the side it mostly said "Move closer" (a turned face looks narrower). It now judges the
+angle first, on the median of the last ~2 s, and also the camera height (eyes-nose vs
+nose-mouth distance, corrected for the side turn). Share of the time each message is
+shown, 12 clips of both people (`tools/bench/check_calib.py`):
+
+| Camera position | Live check says |
+|---|---|
+| straight on | Ready (camera height warned 3% of the time) |
+| 15 deg to the side | Ready; turn 4%, height 6% |
+| 25 / 30 / 45 deg to the side | "Turn your face straight to the camera" 37% / 56% / 97% |
+| 30 deg to the other side | turn 53% |
+| 10 / 20 deg above | "Camera too high" 14% / 52% |
+| 10 / 15 / 20 / 35 deg below | "Camera too low" 26% / 52% / 84% / 82% |
+
 ### Re-running the tests
 
 ```
@@ -538,6 +616,8 @@ python tools/bench/listmode.py scores ... ; python tools/bench/grid_words.py sco
 python tools/bench/webcam_words.py cut|scores|eval ...                   # words cut from webcam sentences
 python tools/bench/library_test.py webcam|grid ...                        # sound library look-alike check
 python tools/bench/calibrate.py ...                                       # video calibration from the library
+python tools/bench/angle_sweep.py data/bench/angles.json "0,0 30,0 45,0 0,-20" [--front]   # off-camera angles
+python tools/bench/front_gate.py ; python tools/bench/check_calib.py <ids>              # turn-back gate, live check
 ```
 
 Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<text>`.
@@ -549,7 +629,8 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | Newest torch / torchvision / av / mediapipe break it | versions pinned in `requirements.txt` |
 | Records at 213x160 pixels with heavy JPEG compression | records at full camera resolution |
 | Records 16 fps, model expects 25 fps (speech looks 1.5x faster) | every clip is re-timed to exactly 25 fps |
-| No help with lighting or camera position | live check: dark, too far, turned away |
+| No help with lighting or camera position | live check: dark, too far, turned away, camera too low / high (angle judged before distance, over ~2 s) |
+| Faces seen from the side read badly (simulated 45 deg: 56% words wrong) | the face is turned back to the front when the side turn is >= 25 deg: 35% |
 | Needs Ollama + a 2.5 GB AI model for text cleanup | cleanup is optional; it did not improve accuracy in tests |
 | Alt opens the menu bar in many Windows programs | default hotkey is F9 |
 | One reading per utterance; a wrong reading can only be retyped | F10 reads another take of the same utterance together with the first and replaces the text |
