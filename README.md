@@ -470,7 +470,10 @@ personal gain without that loss (person A, same test):
 With only the setup recordings, a 70% blend keeps one take at the untuned level
 (10.6% vs 10.2% is one word in 250) and brings **two takes under 5% (3.9%)**.
 (The 70% was picked among three values on this same test; the trend is the same
-for both models.) `personalize.py auto` therefore saves the 70% blend as
+for both models.) Checked on person B, who was not used to pick it (library of
+44 of their sentences + 44 words, 23 other sentences tested): one take 23.4%
+untuned, **33.9% tuned at full strength, 21.8% with the 70% blend**; single
+words 51% / 50% / 52% (only ~100 recordings, +-10 points). `personalize.py auto` therefore saves the 70% blend as
 `model.pth`; for word-list recordings it keeps the full-strength model.
 
 **4. Building list words from the library instead of recording them** (the
