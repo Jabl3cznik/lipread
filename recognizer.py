@@ -166,9 +166,45 @@ class Recognizer:
 
     # -- reading ---------------------------------------------------------
     def encode_file(self, path):
-        landmarks = self.pipe.landmarks_detector(path)
-        video = self.pipe.dataloader.load_data(path, landmarks)
+        path, tmp = self._at_25fps(path)
+        try:
+            landmarks = self.pipe.landmarks_detector(path)
+            video = self.pipe.dataloader.load_data(path, landmarks)
+        finally:
+            if tmp:
+                os.remove(tmp)
         return self.encode_video(video)
+
+    @staticmethod
+    def _at_25fps(path):
+        """The model reads 25 frames per second. The app's own recordings are re-timed to 25 fps,
+        but a file from a phone or camera (--file) is often 30 fps, which makes speech look 20%
+        slower (one take 10.2% -> 12.2% words wrong in tests). Re-time such a file by timestamp."""
+        import cv2
+        cap = cv2.VideoCapture(path)
+        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        if abs(fps - 25.0) < 0.5:
+            cap.release()
+            return path, None
+        frames = []
+        while True:
+            ok, img = cap.read()
+            if not ok:
+                break
+            frames.append(img)
+        cap.release()
+        if not frames:
+            return path, None
+        n_out = max(int(round(len(frames) / fps * 25.0)), 1)
+        import tempfile
+        fd, tmp = tempfile.mkstemp(suffix=".mp4")
+        os.close(fd)
+        h, w = frames[0].shape[:2]
+        vw = cv2.VideoWriter(tmp, cv2.VideoWriter_fourcc(*"mp4v"), 25.0, (w, h))
+        for k in range(n_out):
+            vw.write(frames[min(int(round(k * fps / 25.0)), len(frames) - 1)])
+        vw.release()
+        return tmp, tmp
 
     def encode_video(self, video):
         with torch.no_grad():

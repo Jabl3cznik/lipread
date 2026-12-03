@@ -179,6 +179,8 @@ def load_items(cache_dir, ids_file, encode, model=None):
 def cmd_train(a):
     global N_TRAINABLE_BLOCKS
     N_TRAINABLE_BLOCKS = a.blocks
+    random.seed(a.seed)
+    torch.manual_seed(a.seed)
     pipe = load_pipeline()
     model = pipe.model.model
     encode = tokenizer(a.spm)
@@ -337,6 +339,7 @@ def main():
         p.add_argument("--ctc-weight", type=float, default=0.1); p.add_argument("--patience", type=int, default=3)
         p.add_argument("--spm", default="benchmarks/spm/unigram5000.model", help="tokenizer (downloaded by download_models.py)")
         p.add_argument("--blocks", type=int, default=3, help="how many of the last encoder blocks to tune")
+        p.add_argument("--seed", type=int, default=0, help="random seed (training order)")
         p.add_argument("--blend", type=float, default=None,
                        help="share of the tuned model mixed with the original (auto: 0.7 with sentences, "
                             "1.0 for word lists; train: 1.0)")
