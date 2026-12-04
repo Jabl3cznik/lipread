@@ -8,6 +8,7 @@ Usage:
   python tools/personalize.py train    <cache_dir> <train_ids.txt> <val_ids.txt> <out.pth>
   python tools/personalize.py evaluate <cache_dir> <ids.txt> [--weights out.pth]
   python tools/personalize.py shrink   <model.pth>...   (older full-size files -> tuned part only)
+  python tools/personalize.py daily    <user>           (setup + clips kept from daily use -> the profile's model)
 
 manifest.tsv: <id>\t<video path>\t<sentence>   (one line per clip, video at any fps)
 """
@@ -340,6 +341,33 @@ def blended(part, original, blend):
     return {k: ((1 - blend) * original[k] + blend * v) if v.is_floating_point() else v for k, v in part.items()}
 
 
+def cmd_daily(a):
+    """Setup recordings + the clips kept from daily use (daily.py) -> the profile's model.
+
+    Tuned as the setup is (visual part only, 3 runs averaged, 70/30 blend): in tests that
+    is what gained (person A: one take 12.2% -> 10.2% words wrong with 39 daily clips)."""
+    import daily
+    import enrollment
+    prof = enrollment.profile_dir(a.user)
+    rows = []
+    setup = os.path.join(prof, "manifest.tsv")
+    if os.path.exists(setup):
+        rows += [l.rstrip("\n").split("\t")[:3] for l in open(setup, encoding="utf-8") if l.strip()]
+    kept = daily.rows(a.user)
+    rows += [(f"{a.user}_daily_{cid}", path, text) for cid, path, text, _ in kept if os.path.exists(path)]
+    print(f"{len(rows) - len(kept)} setup clips + {len(kept)} clips from daily use")
+    if len(kept) < 10:
+        sys.exit("Fewer than 10 clips kept from daily use yet - dictate a while longer first.")
+    a.manifest = os.path.join(prof, "daily_manifest.tsv")
+    with open(a.manifest, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write("\t".join(r) + "\n")
+    a.out = os.path.join(prof, "model.pth")
+    a.encoder_only = True  # as tested; tuning the whole model on many sentences was not tried with these
+    cmd_auto(a)
+    daily.mark_tuned(a.user)
+
+
 def cmd_shrink(a):
     """Older profiles saved the whole 1 GB model; keep only the tuned part (same readings)."""
     original = load_pipeline().model.model.state_dict()
@@ -450,7 +478,11 @@ def main():
     au.add_argument("manifest"); au.add_argument("out")
     au.add_argument("--no-turn-back", action="store_true", help="do not turn faces seen from the side back to the front")
     au.add_argument("--runs", type=int, default=3, help="train this many times (different seeds) and average the weights: steadier results, takes longer")
-    for p in (tr, au):
+    dl = sub.add_parser("daily", help="tune again on the setup plus the clips the app kept from daily use")
+    dl.add_argument("user")
+    dl.add_argument("--no-turn-back", action="store_true", help="do not turn faces seen from the side back to the front")
+    dl.add_argument("--runs", type=int, default=3, help="train this many times (different seeds) and average the weights")
+    for p in (tr, au, dl):
         p.add_argument("--epochs", type=int, default=15); p.add_argument("--lr", type=float, default=5e-5)
         p.add_argument("--ctc-weight", type=float, default=0.1); p.add_argument("--patience", type=int, default=3)
         p.add_argument("--spm", default="benchmarks/spm/unigram5000.model", help="tokenizer (downloaded by download_models.py)")
@@ -473,7 +505,7 @@ def main():
     p.add_argument("files", nargs="+")
     a = ap.parse_args()
     {"prepare": cmd_prepare, "train": cmd_train, "auto": cmd_auto, "evaluate": cmd_evaluate,
-     "shrink": cmd_shrink}[a.cmd](a)
+     "shrink": cmd_shrink, "daily": cmd_daily}[a.cmd](a)
 
 
 if __name__ == "__main__":

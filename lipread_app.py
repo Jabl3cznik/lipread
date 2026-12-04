@@ -429,6 +429,12 @@ class App:
             keys[args.again_key] = self.toggle_again
         # F8: type the first letter of each word as a hint for the last reading
         self.letters, self.letters_typed, self.letter_listener = None, 0, None
+        # learn from daily use: well-read clips are kept to tune on later (daily.py)
+        self.daily = None
+        if not args.record and not args.list and not getattr(args, "no_daily", False):
+            import daily
+            from recognizer import UNSURE
+            self.daily = daily.DailyClips(args.user, UNSURE)
         if getattr(args, "letters_key", None) and not args.record and not args.list:
             keys[args.letters_key] = self.toggle_letters
         self.hotkey = keyboard.GlobalHotKeys(keys)
@@ -509,6 +515,8 @@ class App:
         if self.learned_new:
             self.rec.forget(self.learned_new)
         self.learned_new = text if self.rec.learn(text) else None
+        if self.daily:
+            self.daily.letters(text)
 
     def toggle(self):
         if self.enroll and not self.enroll.started:
@@ -550,6 +558,15 @@ class App:
             f.write(f"{cid}\t{path}\t{self.sentences[self.rec_index]}\n")
         self.rec_index += 1
         print(f"Saved {self.rec_index}/{len(self.sentences)}")
+
+    def _daily_hint(self, kept):
+        import daily
+        if kept >= daily.HINT_EVERY and not self.daily.hinted:
+            self.daily.hinted = True
+            msg = (f"{kept} well-read clips kept since the last tuning - to learn from them, close the app "
+                   f"and run: tools\\personalize.py daily {self.args.user}")
+            print(msg + "\n")
+            self.say(f"{kept} new clips to learn from - see the console", 5)
 
     def _finish_setup(self):
         import enrollment
@@ -612,7 +629,11 @@ class App:
                     if again and self.learned_new:
                         self.rec.forget(self.learned_new)
                     self.learned_new = text if self.rec.learn(text) else None
-                os.remove(path)
+                if self.daily:
+                    kept = self.daily.reading(path, text, None if from_book else conf, again=again)
+                    self._daily_hint(kept)
+                else:
+                    os.remove(path)
             except Exception as e:
                 print(f"Could not read that clip: {e}")
             finally:
@@ -694,6 +715,13 @@ class App:
         cam.release()
         cv2.destroyAllWindows()
         self.hotkey.stop()
+        if self.daily:
+            while self.busy > 0:  # let the last reading finish, then keep its clips
+                time.sleep(0.1)
+            kept = self.daily.finish()
+            if kept:
+                print(f"{kept} well-read clips kept since the last tuning (data/profiles/{self.args.user}/daily). "
+                      f"To learn from them:  tools\\personalize.py daily {self.args.user}")
 
 
 def main():
@@ -720,6 +748,8 @@ def main():
                          "(press it, type the letters, press it again); '' to turn off")
     ap.add_argument("--no-learn", action="store_true",
                     help="do not remember typed texts as learned phrases (data/profiles/<user>/learned.txt)")
+    ap.add_argument("--no-daily", action="store_true",
+                    help="do not keep well-read dictation clips for tuning later (data/profiles/<user>/daily)")
     ap.add_argument("--mirror", action="store_true",
                     help="also read the mirrored video and average (no clear gain in tests)")
     ap.add_argument("--phrases", metavar="PHRASES.txt",
