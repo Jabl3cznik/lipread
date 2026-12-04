@@ -82,6 +82,8 @@ class Recognizer:
                  phrase_margin=PHRASE_MARGIN, contacts=None, word_list=None, reference_clips=(),
                  templates=None, frontalize=False, int8=True, learned=None):
         self.reference_clips = sorted(reference_clips)
+        self.lock = threading.RLock()  # the model is shared with the learned-phrase thread
+        self._ref_encs = None     # encoder output of the reference clips (cached)
         self.frontalize = frontalize
         self.last_yaw = 0.0  # how far (degrees) the face in the last file was turned to the side
         from pipelines.pipeline import InferencePipeline
@@ -128,8 +130,6 @@ class Recognizer:
         self.word_list, self.word_ref = [], None
         if word_list:
             self.load_word_list(word_list, reference_clips)
-        self.lock = threading.RLock()  # the model is shared with the learned-phrase thread
-        self._ref_encs = None     # encoder output of the reference clips (cached)
         self.learned, self.learned_ref, self.learned_path = [], {}, None
         self._learn_thread = None
         if learned:
