@@ -28,7 +28,7 @@ def key(s):
 
 
 def matrix(cache, nbest, distractors, out, weights=None):
-    torch.set_num_threads(4)
+    torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
     d = json.load(open(nbest))
     ids = sorted(d)
     test = list(dict.fromkeys(d[c]["ref"] for c in ids))
@@ -40,14 +40,26 @@ def matrix(cache, nbest, distractors, out, weights=None):
     toks = [m.tok(p) for p in phrases]
     lm = np.array(m.score(torch.zeros(1, 1, 768), toks, parts=("lm",))["lm"], np.float32)
     vis = np.zeros((len(ids), len(phrases)), np.float32)
+    part = out + ".part.npy"  # resume after an interruption (rows done so far)
+    done = 0
+    if os.path.exists(part):
+        old = np.load(part)
+        if old.shape[1] == len(phrases):
+            done = len(old)
+            vis[:done] = old
     for n, cid in enumerate(ids):
+        if n < done:
+            continue
         enc = torch.load(os.path.join(cache, cid + ".pt"))["enc"]
         s = m.score(enc, toks, parts=("decoder",))
         with torch.no_grad():
             ctc = ctc_scores(m.model.ctc.log_softmax(enc.unsqueeze(0))[0], toks)
         vis[n] = (1 - C) * np.array(s["decoder"]) + C * ctc.numpy()
+        np.save(part, vis[:n + 1])
         print(f"[{n + 1}/{len(ids)}] {cid}", flush=True)
     np.savez_compressed(out, ids=np.array(ids), phrases=np.array(phrases), n_test=len(test), lm=lm, vis=vis)
+    if os.path.exists(part):
+        os.remove(part)
 
 
 def evaluate(npz, nbest, verbose=True, fused=None):
