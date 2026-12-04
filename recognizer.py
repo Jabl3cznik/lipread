@@ -93,7 +93,8 @@ class Recognizer:
         self.avsr = self.pipe.model
         self.model = self.avsr.model
         if weights:
-            self.model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=False))
+            import profile_weights
+            profile_weights.load_into(self.model, weights)  # changed tensors only, or a full model
             print(f"Using personal model: {weights}")
         self.model.eval()
         if fast:
