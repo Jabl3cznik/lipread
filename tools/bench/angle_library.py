@@ -169,7 +169,8 @@ def args_for(name, word_list=None):
                            no_turn_back=False, full_precision=False, no_learn=True)
 
 
-def cmd_read(out_path, person, y, p, arm):
+def cmd_read(out_path, person, y, p, arm, profile=None):
+    """profile: read with this profile instead of the one the arm names (other tests)."""
     from recognizer import Recognizer
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
     key = f"{arm}|{y},{p}|{person}"
@@ -181,7 +182,10 @@ def cmd_read(out_path, person, y, p, arm):
     sent, words = test_clips(person, y, p)
     wl = os.path.join("data", "bench", "angle_clips", f"{person}_words.txt")
     open(wl, "w").write("\n".join(sorted({w for _, w in words})) + "\n")
-    if arm == "none":
+    if profile:
+        rec = APP.make_recognizer(args_for(profile))
+        recl = APP.make_recognizer(args_for(profile, wl)) if words else None
+    elif arm == "none":
         rec, recl = Recognizer(frontalize=True), (Recognizer(word_list=wl, frontalize=True) if words else None)
     else:
         name = profile_name(person, *((0, 0) if arm == "straight" else (y, p)), raw=arm == "same_raw")

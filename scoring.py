@@ -129,3 +129,86 @@ def parse_template(line):
         else:
             slots.append([m.group(2)])
     return [s for s in slots if s]
+
+
+from espnet.nets.scorer_interface import BatchScorerInterface  # noqa: E402
+
+
+class InitialsScorer(BatchScorerInterface):
+    """Beam-search rule: the sentence must have one word per typed letter, each word
+    starting with its letter ('?' = any letter). Scores 0 for allowed next tokens and a
+    large negative number for the others, so only fitting sentences survive the search.
+    Used with espnet's BatchBeamSearch as a full scorer (weight 1)."""
+
+    BIG = 1e4
+
+    def __init__(self, token_list, eos):
+        self.n = len(token_list)
+        self.eos = eos
+        self.first = []   # first letter of tokens that start a word ('' for others)
+        self.cont = torch.zeros(self.n, dtype=torch.bool)   # tokens that continue a word
+        self.space = -1   # the token that is only a word boundary
+        for i, t in enumerate(token_list):
+            if t == "▁":
+                self.space = i
+                self.first.append("")
+            elif t.startswith("▁"):
+                self.first.append(t[1].upper())
+            else:
+                self.first.append("")
+                if i not in (0, eos) and not t.startswith("<"):
+                    self.cont[i] = True
+        self.starts = torch.tensor([f != "" for f in self.first])
+        self.cont_first = [t[0].upper() if self.cont[i] else "" for i, t in enumerate(token_list)]
+        self.set("")
+
+    def set(self, letters):
+        """letters: e.g. 'cyhmp' for 'can you help me please'."""
+        self.letters = [c.upper() for c in letters if not c.isspace()]
+        m = len(self.letters)
+        neg = torch.full((self.n,), -self.BIG)
+
+        def match(firsts, c):
+            return torch.tensor([f != "" and (c == "?" or f == c) for f in firsts])
+
+        self.normal, self.pending = [], []
+        for j in range(m + 1):
+            row = neg.clone()
+            if j < m:
+                row[match(self.first, self.letters[j])] = 0.0
+                if self.space >= 0:
+                    row[self.space] = 0.0
+            if j >= 1:
+                row[self.cont] = 0.0
+            if j == m:
+                row[self.eos] = 0.0
+            self.normal.append(row)
+            prow = neg.clone()  # right after a bare word boundary: the word's first letter
+            if j >= 1:
+                prow[match(self.cont_first, self.letters[j - 1])] = 0.0
+            self.pending.append(prow)
+        self.normal, self.pending = torch.stack(self.normal), torch.stack(self.pending)
+
+    # espnet scorer interface
+    def init_state(self, x):
+        return None
+
+    def select_state(self, state, i, new_id=None):
+        return None
+
+    def final_score(self, state):
+        return 0.0
+
+    def batch_init_state(self, x):
+        return None
+
+    def score(self, y, state, x):
+        s, _ = self.batch_score(y.unsqueeze(0), [state], x.unsqueeze(0))
+        return s[0], None
+
+    def batch_score(self, ys, states, xs):
+        body = ys[:, 1:]  # without <sos>
+        k = (self.starts[body] | (body == self.space)).sum(1).clamp(max=len(self.letters))
+        pend = (body[:, -1] == self.space) if body.shape[1] else torch.zeros(len(ys), dtype=torch.bool)
+        out = torch.where(pend.unsqueeze(1), self.pending[k], self.normal[k])
+        return out.to(xs.dtype), None
