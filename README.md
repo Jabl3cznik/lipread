@@ -144,7 +144,11 @@ which sentences they say), while tuning the whole model on the same recordings
 gained nothing. It tunes three times and averages the three results (one run
 alone is a lottery with this few recordings), then saves a blend - 70% tuned,
 30% original - as `model.pth` for dictation and the full-strength model as
-`model_full.pth`, which list mode uses. Expect a small gain, not a big one:
+`model_full.pth`, which list mode uses. Both files hold only the part of the
+model that tuning changed (about 170 MB each instead of 1 GB; readings are the
+same). Profiles made before this change can be shrunk with
+`tools\personalize.py shrink data\profiles\<name>\model.pth data\profiles\<name>\model_full.pth`.
+Expect a small gain, not a big one:
 tested through the app on person A, two takes (F10) 5.5% -> 4.7% words wrong,
 one take 10.2% -> 12.6%, single words in list mode 65% -> 69% right (see
 "The personal sound library" below). Recording your list words
@@ -818,6 +822,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | No hint when a reading is probably wrong | "Not sure - press F10" when the 40 best guesses disagree (3 in 4 flagged readings are wrong) |
 | (this repo) `--file` read 30 fps phone/camera videos as 25 fps | re-timed to 25 fps in gray: 12.2% -> 11.0% words wrong |
 | (this repo) tuning cached a 30 MB table per clip and needed ~11 GB of memory | only the needed part is kept: ~0.5 MB per clip, 5.5 GB peak |
+| (this repo) every profile saved the whole model twice (2 GB per person) | only the tuned part is saved: ~340 MB per person, same readings (`personalize.py shrink` for older profiles) |
 
 ## Licenses
 

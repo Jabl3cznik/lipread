@@ -7,6 +7,7 @@ Usage:
   python tools/personalize.py prepare  <manifest.tsv> <cache_dir>
   python tools/personalize.py train    <cache_dir> <train_ids.txt> <val_ids.txt> <out.pth>
   python tools/personalize.py evaluate <cache_dir> <ids.txt> [--weights out.pth]
+  python tools/personalize.py shrink   <model.pth>...   (older full-size files -> tuned part only)
 
 manifest.tsv: <id>\t<video path>\t<sentence>   (one line per clip, video at any fps)
 """
@@ -26,6 +27,8 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 os.chdir(HERE)
 torch.set_num_threads(os.cpu_count() or 4)
+
+import profile_weights as PW  # noqa: E402
 
 CONFIG = "configs/LRS3_V_WER19.1.ini"
 N_TRAINABLE_BLOCKS = 3  # last encoder blocks that are tuned
@@ -210,7 +213,8 @@ def cmd_train(a):
 
     blend = getattr(a, "blend", None)
     blend = 1.0 if blend is None else blend
-    original = {k: v.detach().clone() for k, v in model.state_dict().items()} if blend < 1 else None
+    # the downloaded weights: model files hold only what tuning changes (profile_weights.py)
+    original = {k: v.detach().clone() for k, v in model.state_dict().items()}
     for p in model.parameters():
         p.requires_grad = False
     enc, _, trainable = split_encoder(model)
@@ -231,7 +235,7 @@ def cmd_train(a):
 
     best = evaluate_loss()
     print(f"epoch 0  val loss {best:.3f}")
-    torch.save({k: v for k, v in model.state_dict().items()}, a.out)
+    PW.save(model.state_dict(), a.out, original)
     bad = 0
     kept = []
     for ep in range(1, a.epochs + 1):
@@ -254,7 +258,7 @@ def cmd_train(a):
             del kept[a.average:]
         if v < best:
             best, bad = v, 0
-            torch.save(model.state_dict(), a.out)
+            PW.save(model.state_dict(), a.out, original)
         else:
             bad += 1
             if bad >= a.patience:
@@ -268,25 +272,40 @@ def cmd_train(a):
         v = evaluate_loss()
         print(f"average of best {len(kept)} rounds: val loss {v:.3f}")
         if v < best:
-            torch.save(model.state_dict(), a.out)
+            PW.save(model.state_dict(), a.out, original)
             print(f"saved averaged model to {a.out}")
-    if original is not None:
+    if blend < 1:
         # blend with the original: keeps the general skill (one take of a new sentence) and most
         # of the personal gain; in tests (3 runs averaged, through the app) two takes went
         # 5.5% -> 4.7% words wrong and list words 65% -> 69%, one take 10.2% -> 12.6% (README)
         tuned = torch.load(a.out, map_location="cpu", weights_only=False)
         full = os.path.splitext(a.out)[0] + "_full.pth"
         torch.save(tuned, full)
-        mixed = {k: ((1 - blend) * original[k] + blend * v) if v.is_floating_point() else v for k, v in tuned.items()}
-        torch.save(mixed, a.out)
+        torch.save(blended(tuned, original, blend), a.out)
         print(f"saved {a.out}: {blend:.0%} tuned + {1 - blend:.0%} original (unblended copy: {full})")
+
+
+def blended(part, original, blend):
+    """(1 - blend) * original + blend * tuned, for the tensors tuning changed."""
+    return {k: ((1 - blend) * original[k] + blend * v) if v.is_floating_point() else v for k, v in part.items()}
+
+
+def cmd_shrink(a):
+    """Older profiles saved the whole 1 GB model; keep only the tuned part (same readings)."""
+    original = load_pipeline().model.model.state_dict()
+    for f in a.files:
+        before = os.path.getsize(f)
+        part = PW.changed(torch.load(f, map_location="cpu", weights_only=False), original)
+        torch.save(part, f + ".tmp")
+        os.replace(f + ".tmp", f)
+        print(f"{f}: {before / 1e6:.0f} MB -> {os.path.getsize(f) / 1e6:.0f} MB ({len(part)} tuned tensors)")
 
 
 def cmd_evaluate(a):
     sys.path.insert(0, os.path.join(HERE, "tools"))
     pipe = load_pipeline()
     if a.weights:
-        pipe.model.model.load_state_dict(torch.load(a.weights, weights_only=False))
+        PW.load_into(pipe.model.model, a.weights)
     pipe.model.model.eval()
     from eval_utils import wer_counts
     tot_e = tot_w = 0
@@ -356,18 +375,17 @@ def average_runs(a, runs):
         cmd_train(a)
         parts.append(a.out)
     a.blend, a.out = blend, out
-    sds = [torch.load(p, map_location="cpu", weights_only=False) for p in parts]
+    original = load_pipeline().model.model.state_dict()
+    sds = [PW.full(torch.load(p, map_location="cpu", weights_only=False), original) for p in parts]
     avg = {k: (sum(s[k] for s in sds) / len(sds)) if sds[0][k].is_floating_point() else sds[0][k] for k in sds[0]}
     for p in parts:
         os.remove(p)
     if blend is None or blend >= 1:
-        torch.save(avg, out)
+        PW.save(avg, out, original)
         print(f"saved {out}: average of {runs} runs")
         return
-    original = load_pipeline().model.model.state_dict()
-    torch.save(avg, stem + "_full.pth")
-    torch.save({k: ((1 - blend) * original[k] + blend * v) if v.is_floating_point() else v
-                for k, v in avg.items()}, out)
+    PW.save(avg, stem + "_full.pth", original)
+    torch.save(blended(PW.changed(avg, original), original, blend), out)
     print(f"saved {out}: average of {runs} runs, {blend:.0%} tuned + {1 - blend:.0%} original "
           f"(unblended copy: {stem}_full.pth)")
 
@@ -399,8 +417,11 @@ def main():
         p.add_argument("--average", type=int, default=1, help="average the best K training rounds")
         p.add_argument("--augment", action="store_true", help="randomly blank short stretches during training (not recommended: made results worse in tests)")
     p = sub.add_parser("evaluate"); p.add_argument("cache_dir"); p.add_argument("ids"); p.add_argument("--weights")
+    p = sub.add_parser("shrink", help="rewrite older full-size model files to hold only what tuning changed")
+    p.add_argument("files", nargs="+")
     a = ap.parse_args()
-    {"prepare": cmd_prepare, "train": cmd_train, "auto": cmd_auto, "evaluate": cmd_evaluate}[a.cmd](a)
+    {"prepare": cmd_prepare, "train": cmd_train, "auto": cmd_auto, "evaluate": cmd_evaluate,
+     "shrink": cmd_shrink}[a.cmd](a)
 
 
 if __name__ == "__main__":

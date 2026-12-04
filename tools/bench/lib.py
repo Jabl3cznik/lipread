@@ -69,7 +69,8 @@ class Models:
                              0.0, ctc, lm, beam, "cpu")
             self.model = self.avsr.model
             if weights:
-                self.model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=False))
+                import profile_weights
+                profile_weights.load_into(self.model, weights)
             self.model.eval()
             self.token_list = self.avsr.token_list
             self.lm = self.avsr.beam_search.full_scorers.get("lm") if load_lm else None
