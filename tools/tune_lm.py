@@ -20,7 +20,7 @@ import torch
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 os.chdir(HERE)
-torch.set_num_threads(os.cpu_count() or 4)
+torch.set_num_threads(int(os.environ.get("LM_THREADS", os.cpu_count() or 4)))
 
 LM_DIR = "benchmarks/LRS3/language_models/lm_en_subword"
 
