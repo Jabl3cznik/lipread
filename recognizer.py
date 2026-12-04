@@ -332,42 +332,9 @@ class Recognizer:
         return self.encode_video(video)
 
     def _to_front(self, path):
-        """Someone facing the camera from the side (camera beside the screen): turn the
-        face in the video back to the front (face_turn.py) when it is turned at least
-        FRONT_MIN_YAW. Returns (path to read, temporary file or None)."""
-        import cv2
-        import numpy as np
-        import face_turn
-        cap = cv2.VideoCapture(path)
-        frames = []
-        while True:
-            ok, img = cap.read()
-            if not ok:
-                break
-            frames.append(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img)
-        cap.release()
-        # quick look first (every 5th frame, ~0.3 s): most faces are not turned
-        lms = [l for l in face_turn.landmarks(frames[::5]) if l is not None]
-        if not lms:  # no face found: leave it to the normal face tracker
-            return path, None
-        ref = face_turn.front_reference()
-        self.last_yaw = float(face_turn.head_angles(np.median(lms, 0))[0] - face_turn.head_angles(ref)[0])
-        if abs(self.last_yaw) < FRONT_MIN_YAW:
-            return path, None
-        try:
-            t = face_turn.Turner(frames)
-        except ValueError:
-            return path, None
-        import tempfile
-        fd, tmp = tempfile.mkstemp(suffix=".mp4")
-        os.close(fd)
-        out = t.render_matrix(t.to_front(ref))
-        h, w = out[0].shape[:2]
-        vw = cv2.VideoWriter(tmp, cv2.VideoWriter_fourcc(*"mp4v"), 25.0, (w, h), False)
-        for im in out:
-            vw.write(im)
-        vw.release()
-        return tmp, tmp
+        """See to_front(). Returns (path to read, temporary file or None)."""
+        path, tmp, self.last_yaw = to_front(path)
+        return path, tmp
 
     @staticmethod
     def _at_25fps(path):
@@ -544,3 +511,43 @@ class Recognizer:
     def __call__(self, path):
         """Free lip reading of a video file, no phrasebook (used by the setup report)."""
         return self.transcribe(path, use_phrases=False)[0]
+
+
+def to_front(path):
+    """Someone facing the camera from the side (camera beside the screen): turn the face
+    in the video back to the front (face_turn.py) when it is turned at least FRONT_MIN_YAW.
+    Used for reading and for tuning (tools/personalize.py), so both see the same faces.
+    Returns (path to read, temporary file or None, yaw in degrees)."""
+    import cv2
+    import numpy as np
+    import face_turn
+    cap = cv2.VideoCapture(path)
+    frames = []
+    while True:
+        ok, img = cap.read()
+        if not ok:
+            break
+        frames.append(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img)
+    cap.release()
+    # quick look first (every 5th frame, ~0.3 s): most faces are not turned
+    lms = [l for l in face_turn.landmarks(frames[::5]) if l is not None]
+    if not lms:  # no face found: leave it to the normal face tracker
+        return path, None, 0.0
+    ref = face_turn.front_reference()
+    yaw = float(face_turn.head_angles(np.median(lms, 0))[0] - face_turn.head_angles(ref)[0])
+    if abs(yaw) < FRONT_MIN_YAW:
+        return path, None, yaw
+    try:
+        t = face_turn.Turner(frames)
+    except ValueError:
+        return path, None, yaw
+    import tempfile
+    fd, tmp = tempfile.mkstemp(suffix=".mp4")
+    os.close(fd)
+    out = t.render_matrix(t.to_front(ref))
+    h, w = out[0].shape[:2]
+    vw = cv2.VideoWriter(tmp, cv2.VideoWriter_fourcc(*"mp4v"), 25.0, (w, h), False)
+    for im in out:
+        vw.write(im)
+    vw.release()
+    return tmp, tmp, yaw
