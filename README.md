@@ -30,7 +30,12 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
    are wrong, while the others are mostly right (see "Speed and unsure readings").
    The app remembers what it typed: say a sentence again later and it tends to come
    out the same way (see "Learned phrases").
-6. To quit: click the camera window and press **Q**.
+6. **Still wrong? Press F8, type the first letter of each word, press F8.** For
+   "Can you help me please" type `cyhmp` (spaces are fine, `?` = a letter you do not
+   want to give). The last utterance (all its takes) is read again, allowing only
+   sentences whose words start with those letters, and the text is replaced; the letters
+   you typed are removed. This cuts the errors to about a third (see "First letters").
+7. To quit: click the camera window and press **Q**.
 
 The black window shows `RAW` (what the lip reader saw) and `TYPED` (what was
 typed). Options, added after `lipread_app.py` (or after `START.bat`):
@@ -53,6 +58,7 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | `--phrase-margin 15` | use phrases more readily (default 10; lower it if wrong phrases appear) |
 | `--contacts names.txt` | names you use; recognised more often inside sentences (default: `data\profiles\<name>\contacts.txt`) |
 | `--list words.txt` | list mode: always answer with one item of the list (single words, commands, names) |
+| `--letters-key "<f7>"` | another key for the first-letters hint (default F8; `""` turns it off) |
 | `--no-learn` | do not remember what was typed (learned phrases, see below) |
 | `--mirror` | also read the mirrored video (no clear gain in tests) |
 
@@ -700,6 +706,34 @@ second take. With a setup-tuned model fewer readings are flagged (A: 15%, 86% of
 wrong). This is measured on the n-best lists of earlier test runs, not yet on people
 using the hint.
 
+### First letters: a hint that removes most errors
+
+Most lip-reading errors are look-alike sounds (p/b/m, t/d/n, f/v...), and those are often
+the first sound of a word. Google's SpeakFaster let people with ALS type only the first
+letters of a phrase and had a language model expand them; here the lip reader does the
+expanding. With F8 the person types the first letter of every word, and the beam search
+may only build sentences whose words start with those letters (`scoring.InitialsScorer`,
+`Recognizer.with_letters`; tokens that would break the pattern are forbidden at every step,
+so it is not just a filter on the usual 40 best guesses). Untuned model
+(`tools/bench/initials.py`):
+
+| All 238 webcam clips | Words wrong | Sentences exactly right |
+|---|---|---|
+| lips only | 31.9% (A 24.1%, B 48.0%) | 40% |
+| lips + number of words | 29.1% | 43% |
+| lips + first letters, picked from the usual 40 best guesses | 27.2% | 52% |
+| **lips + first letters (search restricted to them)** | **11.1%** (A 7.4%, B 18.7%) | **64%** |
+
+| Person A, 23 test sentences | One take | With F10 (2 takes) |
+|---|---|---|
+| lips only | 11.0% | 4.7% |
+| **+ first letters** | **2.4%** | **1.6%** |
+
+What stays wrong are sentences with the same first letters ("the children will play" /
+"were playing", "a ride" / "a run"). A reading with letters takes about as long as a
+normal one (4-6 s on 4 cores, two takes 6.5 s). It suits people who can type a little;
+for everyone else F10 and the phrasebook remain the way to fix a reading.
+
 ### Learned phrases: a sentence said again comes out the same
 
 People who dictate with their lips say many things more than once ("Can you help me
@@ -757,6 +791,7 @@ python tools/bench/front_gate.py ; python tools/bench/check_calib.py <ids>      
 tools/bench/angle_library.sh ; python tools/bench/angle_library.py summary data/bench/angle_library.json  # angles after the setup
 python tools/bench/speed.py base q8all beam20 ; python tools/bench/live_faces_check.py   # speed
 python tools/bench/auto_phrasebook.py data/bench/pb_auto.npz data/bench/nbest.json ; python tools/bench/learned_check.py  # learned phrases
+python tools/bench/initials.py ; python tools/bench/initials.py --takes                     # first letters
 python tools/bench/tempo.py ; python tools/bench/edges.py ; python tools/bench/vocab_cache.py data/bench/nbest.json      # tried without gain
 ```
 
@@ -778,6 +813,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | Tuning only on sentences; single words gained little (41% -> 51%) | `tools/word_prompts.py` + tuning on the list words: 41% -> 87% (letters 37% -> 66%, 78% with F10) |
 | Setup recordings only made a text report | sound library: picture + fingerprint of every sound per person, look-alike words named in `--list`, visual-only tuning of the setup, 3 runs averaged, blended 70/30 with the original (through the app: two takes 5.5% -> 4.7%, list words 65% -> 69%) |
 | A reading took ~6 s on a laptop CPU | 8-bit model + face found during recording: ~3.5 s, same accuracy |
+| A wrong reading could only be fixed by mouthing it again or retyping it | F8 + the first letter of each word: read again with that hint (all clips 31.9% -> 11.1% words wrong; person A with F10 1.6%) |
 | A sentence said again could come out differently each time | learned phrases: what was typed before is typed again when it fits (said again: 14.2% -> 7.1% words wrong) |
 | No hint when a reading is probably wrong | "Not sure - press F10" when the 40 best guesses disagree (3 in 4 flagged readings are wrong) |
 | (this repo) `--file` read 30 fps phone/camera videos as 25 fps | re-timed to 25 fps in gray: 12.2% -> 11.0% words wrong |
