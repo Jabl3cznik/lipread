@@ -779,6 +779,29 @@ come out the same wrong way (press F10 to replace it), and two near-identical se
 ("Could you help me please" / "Can you help me please") can be merged into one.
 For texts you want typed exactly, the phrasebook (with its bonus) remains better.
 
+### Learning from daily use
+
+Can the app teach itself from what it reads during normal use, without the person
+typing anything? Test (`tools/bench/daily_learn.py`): person A's setup profile read 69
+of their other sentence clips as the app would (25.9% words wrong; the 39 readings it
+was sure of: 17.9%). Then the setup was tuned again with those clips added, labelled by
+the app's own readings, and read the same 46 test clips as before (none of the 69
+sentences is among them). Same tuning as the setup (visual part only, 3 runs, 70/30
+blend), straight on:
+
+| Tuned on | One take | Two takes (F10) | List words (F10) |
+|---|---|---|---|
+| Setup only | 12.2% | 3.9% | 69% (84%) |
+| + 39 readings it was sure of (built in) | **10.2%** | 3.9% | 70% (86%) |
+| + all 69 readings, sure or not | 10.6% | 5.5% | 68% (85%) |
+| + all 69 with the true text (for comparison) | 11.0% | 3.9% | 71% (86%) |
+
+Keeping only the readings it was sure of is about as good as being told the true text,
+and better than keeping everything (the unsure readings are half wrong and taught it
+mistakes: F10 3.9% -> 5.5%). The gain is modest (one take: about 5 words fewer wrong on
+the 46 test clips) and was measured on one person. The app now keeps such clips (and the
+ones fixed with F10 or F8) and `tools\personalize.py daily <name>` tunes on them (Use, step 8).
+
 ### Tried in this round without gain
 
 | Idea | Result |
@@ -795,6 +818,7 @@ For texts you want typed exactly, the phrasebook (with its bonus) remains better
 python tools/bench/prepare.py data/bench/webcam.tsv data/cache/base      # mouth crops + encoder output
 python tools/bench/decode.py data/cache/base all data/bench/nbest.json    # n-best lists
 python tools/bench/sentences.py report data/bench/nbest.json              # WER, oracle, error types
+bash tools/bench/daily_learn.sh                                          # learning from daily use
 python tools/bench/fusion.py data/cache/base data/bench/nbest.json        # several takes
 python tools/bench/phrasebook.py matrix ... ; python tools/bench/phrasebook.py eval ...
 python tools/bench/listmode.py scores ... ; python tools/bench/grid_words.py scores ...
@@ -829,6 +853,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | Setup recordings only made a text report | sound library: picture + fingerprint of every sound per person, look-alike words named in `--list`, visual-only tuning of the setup, 3 runs averaged, blended 70/30 with the original (through the app: two takes 5.5% -> 4.7%, list words 65% -> 69%) |
 | A reading took ~6 s on a laptop CPU | 8-bit model + face found during recording: ~3.5 s, same accuracy |
 | A wrong reading could only be fixed by mouthing it again or retyping it | F8 + the first letter of each word: read again with that hint (all clips 31.9% -> 11.1% words wrong; person A with F10 1.6%) |
+| The model never improved after the setup | learn from daily use: well-read clips are kept and `personalize.py daily` tunes on them (person A one take 12.2% -> 10.2%) |
 | A sentence said again could come out differently each time | learned phrases: what was typed before is typed again when it fits (said again: 14.2% -> 7.1% words wrong) |
 | No hint when a reading is probably wrong | "Not sure - press F10" when the 40 best guesses disagree (3 in 4 flagged readings are wrong) |
 | (this repo) `--file` read 30 fps phone/camera videos as 25 fps | re-timed to 25 fps in gray: 12.2% -> 11.0% words wrong |
