@@ -92,6 +92,9 @@ is still dictated normally.
   your eyes (a laptop on your lap, a webcam on a tall monitor), it makes 1.5-3x more
   errors (see "Facing the camera from an angle"). The live check tells you when:
   "Turn your face straight to the camera", "Camera too low", "Camera too high".
+- If you moved the camera after the setup, you do not need to record it again: the setup
+  still helps single words at an angle (list words at 45 deg: 44% -> 61% right with F10;
+  see "At an angle after the setup").
 - Mouth clearly and a little slower than normal. Pause before and after.
 - Sentences of at least one second. Very short words alone are hard.
 
@@ -613,6 +616,46 @@ shown, 12 clips of both people (`tools/bench/check_calib.py`):
 | 10 / 20 deg above | "Camera too high" 14% / 52% |
 | 10 / 15 / 20 / 35 deg below | "Camera too low" 26% / 52% / 84% / 82% |
 
+### At an angle after the setup (sound library)
+
+Does the setup (the person's sound library: 44 sentences + 44 words, tuning with
+`tools/personalize.py auto` and the "magnet" reference for list mode) still help when the
+camera is at an angle? Two cases: the setup was recorded **straight on** and the camera
+was moved later, or the setup was recorded at the **same angle** as daily use (camera fixed
+beside or above the screen). Everything goes through the app's code: setup clips written
+as the app writes them, tuned, then the test clips read with the app's reader (8-bit,
+face turned back at >= 25 deg). Angles are simulated (3D re-render, see above); person A
+(23 sentences x 2 takes, 254 recordings of 63 list words) and person B (23 sentences);
+no test sentence is in either library (`tools/bench/angle_library.py`, `angle_library.sh`).
+
+| Camera | Sentences, one take (A+B) | F10 (A) | List words (A) | List words, F10 (A) |
+|---|---|---|---|---|
+| straight on: no setup / setup | 15.6% / 15.9% | 4.7% / 3.9% | 61% / **69%** | 70% / **84%** |
+| 30 deg to the side: no setup / setup straight / setup at 30 | 23.8% / 24.6% / 23.8% | 7.9% / 6.3% / 7.9% | 54% / **64%** / 58% | 59% / **77%** / 74% |
+| 45 deg to the side | 37.0% / 34.4% / **33.3%** | 11.0% / 10.2% / 11.8% | 40% / 52% / **54%** | 44% / 61% / **68%** |
+| 20 deg above | 27.8% / 28.3% / 26.7% | 7.9% / 9.4% / 7.9% | 53% / 65% / **66%** | 65% / **78%** / **78%** |
+| 20 deg below | 25.1% / 23.5% / 23.0% | 11.0% / 10.2% / 8.7% | 55% / 60% / 61% | 62% / 75% / 76% |
+
+(sentences: 378 words per cell, 1 point = 4 words; list words: 254 recordings, 1 point = 2.5)
+
+* **Single words: the setup helps at every angle**, +5 to +14 points in one take and
+  +13 to +24 with F10, also when the setup was recorded straight on and the camera
+  moved. At 45 deg the setup makes F10 list words go from 44% to 61-68%.
+* **Sentences: the setup changes little**, as straight on (it is tuned mostly for
+  single sounds). Small gains only where reading is hard: 45 deg 37.0% -> 33-34%,
+  20 deg below 25.1% -> 23%.
+* **Recording the setup at the same angle** gave about the same as a straight-on setup:
+  slightly better at 45 deg and 20 deg above/below, slightly worse for list words at
+  30 deg; none of the differences is larger than the noise. So **you do not need to
+  redo the setup when you move the camera**; if the camera always sits far to the side,
+  recording the setup there helps a little.
+* Tuning now turns side-view setup faces back to the front like reading does
+  (`recognizer.to_front`, used by `personalize.py`; `--no-turn-back` skips it). At 45 deg
+  this made no measurable difference (A+B sentences 33.3% vs 33.6% without it, list
+  words equal), so it is kept only because tuning then sees the same faces as reading.
+* Found on the way: list mode with setup recordings crashed on start after the learned
+  phrases change (fixed).
+
 ### Speed and unsure readings
 
 **Speed.** On a 4-core laptop CPU a reading took about 6 s after the key press:
@@ -711,6 +754,7 @@ python tools/bench/library_test.py webcam|grid ...                        # soun
 python tools/bench/calibrate.py ...                                       # video calibration from the library
 python tools/bench/angle_sweep.py data/bench/angles.json "0,0 30,0 45,0 0,-20" [--front]   # off-camera angles
 python tools/bench/front_gate.py ; python tools/bench/check_calib.py <ids>              # turn-back gate, live check
+tools/bench/angle_library.sh ; python tools/bench/angle_library.py summary data/bench/angle_library.json  # angles after the setup
 python tools/bench/speed.py base q8all beam20 ; python tools/bench/live_faces_check.py   # speed
 python tools/bench/auto_phrasebook.py data/bench/pb_auto.npz data/bench/nbest.json ; python tools/bench/learned_check.py  # learned phrases
 python tools/bench/tempo.py ; python tools/bench/edges.py ; python tools/bench/vocab_cache.py data/bench/nbest.json      # tried without gain
