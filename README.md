@@ -36,6 +36,15 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
    sentences whose words start with those letters, and the text is replaced; the letters
    you typed are removed. This cuts the errors to about a third (see "First letters").
 7. To quit: click the camera window and press **Q**.
+8. **Let it learn from your dictation.** The app keeps each clip it read well, with
+   the text that ended up typed (after any F10 or F8), in `data\profiles\<name>\daily`.
+   It drops single takes it was unsure about. Once 30 or more are kept, it suggests
+   tuning again; close the app and run
+   `.venv\Scripts\python.exe tools\personalize.py daily <name>` (10-30 minutes). This
+   tunes on your setup recordings plus those clips (person A: one take 12.2% -> 10.2%
+   words wrong; see "Learning from daily use"). If you fix a reading by retyping it
+   yourself, the app cannot tell, so delete such a clip's line from
+   `daily\daily.tsv` or use `--no-daily` while testing.
 
 The black window shows `RAW` (what the lip reader saw) and `TYPED` (what was
 typed). Options, added after `lipread_app.py` (or after `START.bat`):
@@ -60,6 +69,7 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | `--list words.txt` | list mode: always answer with one item of the list (single words, commands, names) |
 | `--letters-key "<f7>"` | another key for the first-letters hint (default F8; `""` turns it off) |
 | `--no-learn` | do not remember what was typed (learned phrases, see below) |
+| `--no-daily` | do not keep well-read clips to tune on later (step 8) |
 | `--mirror` | also read the mirrored video (no clear gain in tests) |
 
 ## Phrasebook: your own phrases, typed exactly
