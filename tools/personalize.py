@@ -138,12 +138,23 @@ def cmd_prepare(a):
                                 "-c:v", "libx264", "-crf", "18", tmp], check=True)
             else:
                 tmp = path
+            front = None
             try:
+                if not getattr(a, "no_turn_back", False):
+                    # a face seen from the side is turned back to the front, as when reading
+                    # (recognizer.to_front), so the model is tuned on the faces it will read
+                    from recognizer import to_front
+                    tmp, front, yaw = to_front(tmp)
+                    if front:
+                        print(f"  {cid}: face turned {yaw:.0f} deg, turned back to the front")
                 lm = pipe.landmarks_detector(tmp)
                 video = pipe.dataloader.load_data(tmp, lm)
             except Exception as e:
                 print(f"skip {cid}: {e}")
                 continue
+            finally:
+                if front:
+                    os.remove(front)
             feats = frozen_features(model, video)
             torch.save({"text": text, "video": video, "feats": feats, "blocks": N_TRAINABLE_BLOCKS}, out)
             print(f"prepared {cid} ({video.shape[0]} frames)", flush=True)
@@ -365,9 +376,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare"); p.add_argument("manifest"); p.add_argument("cache_dir")
+    p.add_argument("--no-turn-back", action="store_true", help="do not turn faces seen from the side back to the front")
     tr = sub.add_parser("train"); tr.add_argument("cache_dir"); tr.add_argument("train_ids"); tr.add_argument("val_ids"); tr.add_argument("out")
     au = sub.add_parser("auto", help="prepare, split and train from one manifest")
     au.add_argument("manifest"); au.add_argument("out")
+    au.add_argument("--no-turn-back", action="store_true", help="do not turn faces seen from the side back to the front")
     au.add_argument("--runs", type=int, default=3, help="train this many times (different seeds) and average the weights: steadier results, takes longer")
     for p in (tr, au):
         p.add_argument("--epochs", type=int, default=15); p.add_argument("--lr", type=float, default=5e-5)
