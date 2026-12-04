@@ -28,6 +28,8 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
    When the lip reader is unsure of a reading, the camera window says
    **"Not sure - press F10 and mouth it again"**: three in four of those readings
    are wrong, while the others are mostly right (see "Speed and unsure readings").
+   The app remembers what it typed: say a sentence again later and it tends to come
+   out the same way (see "Learned phrases").
 6. To quit: click the camera window and press **Q**.
 
 The black window shows `RAW` (what the lip reader saw) and `TYPED` (what was
@@ -51,6 +53,7 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | `--phrase-margin 15` | use phrases more readily (default 10; lower it if wrong phrases appear) |
 | `--contacts names.txt` | names you use; recognised more often inside sentences (default: `data\profiles\<name>\contacts.txt`) |
 | `--list words.txt` | list mode: always answer with one item of the list (single words, commands, names) |
+| `--no-learn` | do not remember what was typed (learned phrases, see below) |
 | `--mirror` | also read the mirrored video (no clear gain in tests) |
 
 ## Phrasebook: your own phrases, typed exactly
@@ -654,6 +657,46 @@ second take. With a setup-tuned model fewer readings are flagged (A: 15%, 86% of
 wrong). This is measured on the n-best lists of earlier test runs, not yet on people
 using the hint.
 
+### Learned phrases: a sentence said again comes out the same
+
+People who dictate with their lips say many things more than once ("Can you help me
+please", "Thank you so much"). The app now remembers every text it types
+(`data/profiles/<name>/learned.txt`, the 100 most recent; a plain text file, delete a
+line to forget it, `--no-learn` turns it off). On the next readings these texts compete
+like phrasebook phrases (rule R1, magnet-corrected against the setup recordings) but
+with **no bonus**: a learned text is typed only when it fits the lips at least as well as
+the free reading with its language-model score. When you press F10, a text learned from
+the reading you rejected is forgotten and the new reading is remembered. It needs the
+setup recordings (they are the magnet reference); each remembered text adds about
+6 ms per reading.
+
+Through the app's reader (`tools/bench/learned_check.py`): person A's 23 test sentences,
+all first takes read, then all second takes, untuned:
+
+| | First time a sentence is said | Said again |
+|---|---|---|
+| without learned phrases | 7.9% | 14.2% |
+| **with learned phrases** | 7.9% | **7.1%** (a learned text typed for 21 of 23) |
+
+A replay of all 238 webcam clips in recording order (`tools/bench/auto_phrasebook.py`,
+both people) chose the bonus: with no bonus, sentences said before 13.4% -> 8.7% words
+wrong and new sentences 33.5% -> 33.9% (2 words). Giving learned texts the phrasebook's
+bonus (6) hurt new sentences (35.0%), because a typed text is often not exactly right
+and then pulls in other sentences; remembering only confident readings helped repeats
+less (11.8% instead of 8.7%). Two limits: a sentence read wrong the first time tends to
+come out the same wrong way (press F10 to replace it), and two near-identical sentences
+("Could you help me please" / "Can you help me please") can be merged into one.
+For texts you want typed exactly, the phrasebook (with its bonus) remains better.
+
+### Tried in this round without gain
+
+| Idea | Result |
+|---|---|
+| Read the clip faster or slower (frames re-sampled x0.8-x1.25; people mouth slowly for a lip reader), 69 test clips, `tools/bench/tempo.py` | normal speed best for both people: A 11.0% (x0.9 12.2%, x1.1 14.6%), B 25.8% (x0.9 42.7%, x1.1 32.3%) |
+| Keep ~0.5 s from before the key press (pre-roll), `tools/bench/edges.py` | not needed: cutting 0.2 / 0.4 s from the start changed nothing (A 11.0%, B 25.8% / 24.2%); still frames added at the edges A 11.0% -> 13.4% |
+| When unsure, offer the 3 best guesses to pick from (238 clips) | the right sentence among them: 12% -> 21% of unsure readings; a second take (F10) helps far more |
+| Bonus for words the person typed before (personal vocabulary), `tools/bench/vocab_cache.py` | uncorrected text: 31.9% -> 32.0-38.7% (worse); even perfectly corrected text 31.4% at best (noise) |
+
 ### Re-running the tests
 
 ```
@@ -669,6 +712,8 @@ python tools/bench/calibrate.py ...                                       # vide
 python tools/bench/angle_sweep.py data/bench/angles.json "0,0 30,0 45,0 0,-20" [--front]   # off-camera angles
 python tools/bench/front_gate.py ; python tools/bench/check_calib.py <ids>              # turn-back gate, live check
 python tools/bench/speed.py base q8all beam20 ; python tools/bench/live_faces_check.py   # speed
+python tools/bench/auto_phrasebook.py data/bench/pb_auto.npz data/bench/nbest.json ; python tools/bench/learned_check.py  # learned phrases
+python tools/bench/tempo.py ; python tools/bench/edges.py ; python tools/bench/vocab_cache.py data/bench/nbest.json      # tried without gain
 ```
 
 Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<text>`.
@@ -689,6 +734,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | Tuning only on sentences; single words gained little (41% -> 51%) | `tools/word_prompts.py` + tuning on the list words: 41% -> 87% (letters 37% -> 66%, 78% with F10) |
 | Setup recordings only made a text report | sound library: picture + fingerprint of every sound per person, look-alike words named in `--list`, visual-only tuning of the setup, 3 runs averaged, blended 70/30 with the original (through the app: two takes 5.5% -> 4.7%, list words 65% -> 69%) |
 | A reading took ~6 s on a laptop CPU | 8-bit model + face found during recording: ~3.5 s, same accuracy |
+| A sentence said again could come out differently each time | learned phrases: what was typed before is typed again when it fits (said again: 14.2% -> 7.1% words wrong) |
 | No hint when a reading is probably wrong | "Not sure - press F10" when the 40 best guesses disagree (3 in 4 flagged readings are wrong) |
 | (this repo) `--file` read 30 fps phone/camera videos as 25 fps | re-timed to 25 fps in gray: 12.2% -> 11.0% words wrong |
 | (this repo) tuning cached a 30 MB table per clip and needed ~11 GB of memory | only the needed part is kept: ~0.5 MB per clip, 5.5 GB peak |
