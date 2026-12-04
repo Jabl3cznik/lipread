@@ -42,7 +42,7 @@ VARIANTS = ["orig", "cut0.2", "cut0.4", "pad0.5"]
 
 
 def main():
-    torch.set_num_threads(4)
+    torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
     from recognizer import Recognizer
     files = sys.argv[sys.argv.index("--ids") + 1:] if "--ids" in sys.argv else ["A_test.ids", "B_test.ids"]
     clips = [l.strip() for f in files for l in open(os.path.join("data/bench", f)) if l.strip()]
