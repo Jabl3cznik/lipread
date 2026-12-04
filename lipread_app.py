@@ -592,7 +592,9 @@ class App:
                 conf = getattr(self.rec, "confidence", None)
                 if conf is not None and conf < UNSURE and not from_book and self.args.again_key:
                     key = self.args.again_key.strip("<>").upper()
-                    self.say(f"Not sure ({conf:.0%}) - press {key} and mouth it again", 4)
+                    lk = (getattr(self.args, "letters_key", "") or "").strip("<>").upper()
+                    self.say(f"Not sure ({conf:.0%}) - press {key} and mouth it again"
+                             + (f", or {lk} and type the first letters" if lk else ""), 5)
                 alts = [a for a in self.rec.alternatives if a != raw][:4]
                 if alts:
                     print("  other guesses: " + " | ".join(alts))
