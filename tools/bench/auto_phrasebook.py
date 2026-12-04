@@ -9,7 +9,7 @@ person B: p3). After every clip the text the app typed is remembered; for the ne
 clips, remembered texts become phrasebook entries (the app's phrasebook rule R1:
 magnet-corrected, compared with the free reading plus its language-model score).
 Policies: which remembered texts go into the book (all, only confident readings, only
-texts typed twice). The magnet reference of a phrase is its mean score on the same
+texts typed twice, only texts the person keeps with a key because they were right). The magnet reference of a phrase is its mean score on the same
 person's other clips. Prints words wrong for each policy, overall and on the clips
 whose sentence had been said before.
 """
@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import norm, edit_distance  # noqa: E402
 
 C = 0.1
-BONUS, MAGNET, LMW = 6.0, 1.0, 0.3  # recognizer.PHRASE_BONUS / PHRASE_MAGNET / LM_WEIGHT
+BONUS, MAGNET, LMW = float(os.environ.get("PB_BONUS", 6.0)), 1.0, 0.3  # recognizer.PHRASE_BONUS / PHRASE_MAGNET / LM_WEIGHT
 
 
 def key(s):
@@ -65,11 +65,13 @@ def main(npz, nbest):
         "typed with confidence >= 0.5": dict(conf=0.5, times=1),
         "typed with confidence >= 0.7": dict(conf=0.7, times=1),
         "typed twice": dict(conf=0.0, times=2),
+        "kept with a key when it was right": dict(conf=0.0, times=1, confirmed=True),
         "oracle: the true earlier sentences": "oracle",
     }
     order = sorted(range(len(ids)), key=lambda i: (spk[i], ids[i]))  # p1 before p2 (both person A)
     for name, pol in policies.items():
         E = W = Er = Wr = typed = typed_right = 0
+        per = {}
         for person in ("p1", "p3"):
             memory = {}  # phrase index -> times typed (passing the confidence filter)
             said = set()
@@ -90,6 +92,9 @@ def main(npz, nbest):
                         typed += 1
                         typed_right += key(text) == key(refs[i])
                 e = edit_distance(ref, norm(text))
+                pe = per.setdefault(person, [0, 0])
+                pe[0] += e
+                pe[1] += len(ref)
                 E += e
                 W += len(ref)
                 if truth[i] in said:
@@ -100,12 +105,18 @@ def main(npz, nbest):
                     # what the app remembers: the typed text, if the reading was confident
                     # (a phrase taken from the book counts as confident)
                     took_book = text != free[i]["text"]
-                    if took_book or conf[i] >= pol["conf"]:
+                    if pol.get("confirmed"):
+                        ok = key(text) == key(refs[i])  # the person keeps only correct texts
+                    else:
+                        ok = took_book or conf[i] >= pol["conf"]
+                    if ok:
                         jj = pidx.get(key(text))
                         if jj is not None:
                             memory[jj] = memory.get(jj, 0) + 1
-        print(f"{name:>36}: words wrong {100 * E / W:5.1f}%, on sentences said before {100 * Er / max(Wr, 1):5.1f}% "
-              f"({Wr} words) | phrases typed {typed}, exactly right {typed_right}")
+        pa, pb = (100 * per[p][0] / per[p][1] for p in ("p1", "p3"))
+        print(f"{name:>36}: words wrong {100 * E / W:5.1f}% (A {pa:.1f}, B {pb:.1f}), said before "
+              f"{100 * Er / max(Wr, 1):5.1f}% ({Wr} words), new {100 * (E - Er) / (W - Wr):5.1f}% "
+              f"| phrases typed {typed}, exactly right {typed_right}")
 
 
 if __name__ == "__main__":

@@ -286,7 +286,9 @@ def make_recognizer(args, phrases=True):
                      word_list=args.list if phrases else None, reference_clips=refs,
                      templates=templates if phrases and os.path.exists(templates) else None,
                      frontalize=not getattr(args, "no_turn_back", False),
-                     int8=not getattr(args, "full_precision", False))
+                     int8=not getattr(args, "full_precision", False),
+                     learned=os.path.join(prof, "learned.txt")
+                     if phrases and not args.list and not getattr(args, "no_learn", False) else None)
     if args.list and phrases:
         warn_look_alikes(prof, args.list)
     return rec
@@ -415,6 +417,7 @@ class App:
         self.recording = False
         self.again_take = False   # the current recording is another take of the last utterance
         self.last_typed = ""      # what was typed for the last utterance (replaced after an F10 take)
+        self.learned_new = None   # a text first learned from the last reading (dropped if F10 follows)
         self.frames, self.frame_keys = [], []
         self.faces = None if getattr(args, "no_live_faces", False) else LiveFaces()
         self.jobs = queue.Queue()
@@ -509,7 +512,7 @@ class App:
                 else:
                     raw, from_book = self.rec.transcribe(path, landmarks=lms)
                 text = raw if from_book else self.cleanup(raw)
-                note = ("  [list]" if self.args.list else "  [phrasebook]") if from_book else ""
+                note = f"  [{self.rec.source}]" if from_book else ""
                 takes = f"  [{len(self.rec.takes)} takes]" if again else ""
                 print(f"RAW: {raw}\nTYPED: {text}{note}{takes}   ({time.time() - t:.1f}s)")
                 from recognizer import UNSURE
@@ -529,6 +532,11 @@ class App:
                 if text:
                     self.keyboard.type(text + " ")
                     self.last_typed = text + " "
+                    # learned phrases: F10 means the last reading was wrong, so a text first
+                    # learned from it is dropped; the new reading is remembered
+                    if again and self.learned_new:
+                        self.rec.forget(self.learned_new)
+                    self.learned_new = text if self.rec.learn(text) else None
                 os.remove(path)
             except Exception as e:
                 print(f"Could not read that clip: {e}")
@@ -629,6 +637,8 @@ def main():
                          "that drop camera frames)")
     ap.add_argument("--no-turn-back", action="store_true",
                     help="do not turn a face seen from the side (camera 40+ degrees beside you) back to the front")
+    ap.add_argument("--no-learn", action="store_true",
+                    help="do not remember typed texts as learned phrases (data/profiles/<user>/learned.txt)")
     ap.add_argument("--mirror", action="store_true",
                     help="also read the mirrored video and average (no clear gain in tests)")
     ap.add_argument("--phrases", metavar="PHRASES.txt",
