@@ -10,6 +10,10 @@ Options (all measured in tests, see README):
               the best-fitting sentence of each pattern is treated like a phrase
               (GRID robot sentences: free reading 101% WER -> patterns 20%)
   contacts  - names (one per line) that get a small bonus inside sentences
+  learned   - a file of texts the app typed before ("learned phrases", the app keeps
+              it up to date with learn()/forget()): they compete like phrasebook
+              phrases but with no bonus, so a sentence said again is typed the same
+              way. Needs reference clips (the setup recordings).
   word_list - list mode: always answer with the best item of a list (single
               words, commands, names). With reference clips (the person's setup
               recordings) a 'magnet word' correction is applied.
@@ -24,6 +28,7 @@ import json
 import math
 import os
 import re
+import threading
 
 import torch
 
@@ -46,6 +51,13 @@ MAGNET = 1.0          # strength of the 'magnet word' correction in list mode
 # this rule 3.7% / 11.5% / 17.5% (phrases typed exactly right: 100% / 94% / 86%).
 PHRASE_BONUS = 6.0
 PHRASE_MAGNET = 1.0
+# Learned phrases (texts typed before) use rule R1 with this bonus instead of PHRASE_BONUS.
+# Replay of the 238 webcam clips in recording order, every typed text remembered
+# (tools/bench/auto_phrasebook.py): bonus 0 -> sentences said before 13.4% -> 8.7% words
+# wrong, new sentences 33.5% -> 33.9%; bonus 6 (as for the person's own phrasebook) hurt
+# new sentences (35.0%) because typed texts are often wrong (only 14 of 35 picks right).
+LEARNED_BONUS = 0.0
+LEARNED_MAX = 100     # most recent learned texts kept (each costs ~6 ms per reading)
 CTC_WEIGHT = 0.1
 LM_WEIGHT = 0.3
 N_ALTERNATIVES = 5
@@ -68,7 +80,7 @@ UNSURE = 0.5
 class Recognizer:
     def __init__(self, weights=None, fast=False, mirror=False, phrases=None, device=None,
                  phrase_margin=PHRASE_MARGIN, contacts=None, word_list=None, reference_clips=(),
-                 templates=None, frontalize=False, int8=True):
+                 templates=None, frontalize=False, int8=True, learned=None):
         self.reference_clips = sorted(reference_clips)
         self.frontalize = frontalize
         self.last_yaw = 0.0  # how far (degrees) the face in the last file was turned to the side
@@ -116,6 +128,13 @@ class Recognizer:
         self.word_list, self.word_ref = [], None
         if word_list:
             self.load_word_list(word_list, reference_clips)
+        self.lock = threading.RLock()  # the model is shared with the learned-phrase thread
+        self._ref_encs = None     # encoder output of the reference clips (cached)
+        self.learned, self.learned_ref, self.learned_path = [], {}, None
+        self._learn_thread = None
+        if learned:
+            self.load_learned(learned)
+        self.source = None        # what gave the last answer: free, phrasebook, learned, pattern, list
         self.takes = []           # [(enc, nbest)] of the last utterance, for again()
         self.confidence = None    # how sure the last one-take free reading was (0-1), see UNSURE
         self.alternatives = []    # next-best answers for the last utterance
@@ -169,19 +188,121 @@ class Recognizer:
         if os.path.exists(cache):
             return json.load(open(cache))
         print(f"  computing the 'magnet' correction from {len(refs)} reference clips (once)...")
-        sums, n = [0.0] * len(items), 0
-        for clip in refs:
-            try:
-                enc = self.encode_file(clip)
-            except Exception:
-                continue
-            sums = [a + b for a, b in zip(sums, self._video([enc], [t for _, t in items]))]
-            n += 1
-        if not n:
+        encs = self._reference_encodings(refs)
+        if not encs:
             return None
-        ref = [x / n for x in sums]
+        sums = [0.0] * len(items)
+        for enc in encs:
+            sums = [a + b for a, b in zip(sums, self._video([enc], [t for _, t in items]))]
+        ref = [x / len(encs) for x in sums]
         json.dump(ref, open(cache, "w"))
         return ref
+
+    def _reference_encodings(self, refs=None):
+        """Encoder output of the reference clips, computed once per run."""
+        if self._ref_encs is None:
+            encs = []
+            for clip in sorted(refs or self.reference_clips):
+                try:
+                    with self.lock:
+                        encs.append(self.encode_file(clip))
+                except Exception:
+                    continue
+            self._ref_encs = encs
+        return self._ref_encs
+
+    # -- learned phrases (what the app typed before) -----------------------------
+    @staticmethod
+    def _key(text):
+        return " ".join(re.sub(r"[^a-z0-9' ]", " ", text.lower()).split())
+
+    def load_learned(self, path):
+        self.learned_path = path
+        self.learned = []
+        if os.path.exists(path):
+            for line in self._lines(path):
+                t = self.tok(line)
+                if t and all(self._key(line) != self._key(p) for p, _ in self.learned):
+                    self.learned.append((line, t))
+        self.learned = self.learned[-LEARNED_MAX:]
+        cache = self._learned_cache()
+        if cache and os.path.exists(cache):
+            try:
+                self.learned_ref = json.load(open(cache))
+            except ValueError:
+                self.learned_ref = {}
+        if not self.reference_clips:
+            print("Learned phrases: off until the setup recordings exist (they are the reference).")
+        else:
+            print(f"Learned phrases: {len(self.learned)} texts typed before, from {path}")
+            self._update_learned_refs()
+
+    def _learned_cache(self):
+        if not self.learned_path:
+            return None
+        key = hashlib.sha1(json.dumps([sorted(self.reference_clips), str(self.weights)]).encode()).hexdigest()[:12]
+        return os.path.splitext(self.learned_path)[0] + f".reference-{key}.json"
+
+    def _save_learned(self):
+        with open(self.learned_path, "w", encoding="utf-8") as f:
+            f.write("# texts the app typed (learned phrases; delete a line to forget it)\n")
+            f.writelines(p + "\n" for p, _ in self.learned)
+
+    def _update_learned_refs(self):
+        """Magnet reference of new learned texts, in a background thread."""
+        if not self.reference_clips or (self._learn_thread and self._learn_thread.is_alive()):
+            return
+
+        def run():
+            while True:
+                todo = [(p, t) for p, t in self.learned if self._key(p) not in self.learned_ref]
+                if not todo:
+                    break
+                encs = self._reference_encodings()
+                if not encs:
+                    return
+                sums = [0.0] * len(todo)
+                for enc in encs:
+                    with self.lock, torch.no_grad():
+                        sums = [a + b for a, b in zip(sums, self._video([enc], [t for _, t in todo]))]
+                for (p, _), s in zip(todo, sums):
+                    self.learned_ref[self._key(p)] = s / len(encs)
+                try:
+                    json.dump(self.learned_ref, open(self._learned_cache(), "w"))
+                except OSError:
+                    pass
+
+        self._learn_thread = threading.Thread(target=run, daemon=True)
+        self._learn_thread.start()
+
+    def learn(self, text):
+        """Remember a typed text. Returns True if it was not known before (for forget())."""
+        if not self.learned_path or not text.strip():
+            return False
+        k = self._key(text)
+        if any(self._key(p) == k for p, _ in self.phrases):
+            return False  # already in the person's own phrasebook
+        old = [i for i, (p, _) in enumerate(self.learned) if self._key(p) == k]
+        new = not old
+        if old:
+            item = self.learned.pop(old[0])  # most recent last
+        else:
+            t = self.tok(text)
+            if not t:
+                return False
+            item = (text.strip(), t)
+        self.learned = (self.learned + [item])[-LEARNED_MAX:]
+        self._save_learned()
+        self._update_learned_refs()
+        return new
+
+    def forget(self, text):
+        """Drop a learned text (the person pressed F10: the reading was wrong)."""
+        k = self._key(text)
+        before = len(self.learned)
+        self.learned = [(p, t) for p, t in self.learned if self._key(p) != k]
+        if len(self.learned) != before and self.learned_path:
+            self._save_learned()
 
     # -- list mode -------------------------------------------------------
     def load_word_list(self, path, reference_clips=()):
@@ -346,28 +467,36 @@ class Recognizer:
                     sc = [s - MAGNET * len(encs) * r for s, r in zip(sc, self.word_ref)]
                 order = sorted(range(len(sc)), key=lambda i: -sc[i])
                 self.alternatives = [self.word_list[i][0] for i in order[:N_ALTERNATIVES]]
+                self.source = "list"
                 return self.alternatives[0], True
             takes = [(e, nb if nb is not None else self._nbest(e)) for e, nb in takes]
             self.takes = takes
             free, free_vs, alts = self._free(takes)
             self.alternatives = alts[:N_ALTERNATIVES]
-            if not use_phrases or not (self.phrases or self.templates):
+            self.source = "free"
+            learned = [(p, t, self.learned_ref[self._key(p)]) for p, t in self.learned
+                       if self._key(p) in self.learned_ref] if use_phrases else []
+            if not use_phrases or not (self.phrases or self.templates or learned):
                 return free, False
             n = len(encs)
             chosen = None
-            if self.phrases:
-                vs = self._video(encs, [t for _, t in self.phrases])
-                ref = self._phrase_reference()
-                if ref:  # rule R1: magnet-corrected choice, LM-aware comparison with the free guess
-                    adj = [v - PHRASE_MAGNET * n * r for v, r in zip(vs, ref)]
-                    j = max(range(len(adj)), key=adj.__getitem__)
+            ref = self._phrase_reference() if self.phrases else None
+            # candidates: (text, tokens, bonus, magnet reference or None, source)
+            cand = [(p, t, PHRASE_BONUS, ref[i] if ref else None, "phrasebook")
+                    for i, (p, t) in enumerate(self.phrases)]
+            cand += [(p, t, LEARNED_BONUS, r, "learned") for p, t, r in learned]
+            if cand:
+                vs = self._video(encs, [c[1] for c in cand])
+                with_ref = [i for i, c in enumerate(cand) if c[3] is not None]
+                if with_ref:  # rule R1: magnet-corrected choice, LM-aware comparison with the free guess
+                    j = max(with_ref, key=lambda i: vs[i] - PHRASE_MAGNET * n * cand[i][3])
                     free_lm = scoring.lm_scores(self.lm, [self.tok(free) or [1]], self.eos)[0] if self.lm else 0.0
-                    if vs[j] + PHRASE_BONUS * n >= free_vs + LM_WEIGHT * free_lm:
-                        chosen = self.phrases[j][0]
-                else:  # no reference clips yet: the older margin rule
+                    if vs[j] + cand[j][2] * n >= free_vs + LM_WEIGHT * free_lm:
+                        chosen, self.source = cand[j][0], cand[j][4]
+                else:  # no reference clips yet: the older margin rule (own phrasebook only)
                     j = max(range(len(vs)), key=vs.__getitem__)
                     if vs[j] >= free_vs - self.phrase_margin * n:
-                        chosen = self.phrases[j][0]
+                        chosen, self.source = cand[j][0], cand[j][4]
             if chosen is None and self.templates:
                 best_t, best_s = None, -1e30
                 for slots in self.templates:
@@ -375,7 +504,7 @@ class Recognizer:
                     if s > best_s:
                         best_t, best_s = text, s
                 if best_s >= free_vs - self.phrase_margin * n:
-                    chosen = best_t
+                    chosen, self.source = best_t, "pattern"
             if chosen is not None:
                 key = lambda t: re.sub(r"[^a-z0-9 ]", "", t.lower()).split()
                 self.alternatives = [chosen] + [a for a in self.alternatives if key(a) != key(chosen)][:N_ALTERNATIVES - 1]
@@ -388,20 +517,22 @@ class Recognizer:
 
     def transcribe(self, path, use_phrases=True, landmarks=None):
         """Start a new utterance from one video file."""
-        self.takes = []
-        enc = self.encode_file(path, landmarks)
-        out = self.decode_takes([(enc, None)], use_phrases)
-        if not self.takes:  # list mode does not need n-best lists
-            self.takes = [(enc, None)]
-        return out
+        with self.lock:
+            self.takes = []
+            enc = self.encode_file(path, landmarks)
+            out = self.decode_takes([(enc, None)], use_phrases)
+            if not self.takes:  # list mode does not need n-best lists
+                self.takes = [(enc, None)]
+            return out
 
     def again(self, path, use_phrases=True, landmarks=None):
         """Another recording of the SAME utterance: read all takes together."""
-        enc = self.encode_file(path, landmarks)
-        takes = [(e, nb) for e, nb in self.takes] + [(enc, None)]
-        out = self.decode_takes(takes, use_phrases)
-        self.takes = takes if self.word_list else self.takes
-        return out
+        with self.lock:
+            enc = self.encode_file(path, landmarks)
+            takes = [(e, nb) for e, nb in self.takes] + [(enc, None)]
+            out = self.decode_takes(takes, use_phrases)
+            self.takes = takes if self.word_list else self.takes
+            return out
 
     def transcribe_takes(self, paths, use_phrases=True):
         """Several recordings of the same utterance at once."""
