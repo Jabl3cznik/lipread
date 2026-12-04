@@ -810,6 +810,7 @@ ones fixed with F10 or F8) and `tools\personalize.py daily <name>` tunes on them
 | Keep ~0.5 s from before the key press (pre-roll), `tools/bench/edges.py` | not needed: cutting 0.2 / 0.4 s from the start changed nothing (A 11.0%, B 25.8% / 24.2%); still frames added at the edges A 11.0% -> 13.4% |
 | When unsure, offer the 3 best guesses to pick from (238 clips) | the right sentence among them: 12% -> 21% of unsure readings; a second take (F10) helps far more |
 | Bonus for words the person typed before (personal vocabulary), `tools/bench/vocab_cache.py` | uncorrected text: 31.9% -> 32.0-38.7% (worse); even perfectly corrected text 31.4% at best (noise) |
+| Low-rank tuning of the setup (LoRA, rank 8 / 32 on the last 3 visual blocks) instead of full tuning, `tools/bench/lora_test.py` (`personalize.py --lora`) | person A one take 12.2% -> 10.6% / 10.2%, F10 3.9% -> 4.7% / 3.9%, but list words 69% (F10 84%) -> 66% (75%) / 68% (79%); person B one take 23.4% -> 27.4% (rank 32; untuned 25.0%) - not built in |
 | Conversation-style language model: the built-in one tuned on 302k sentences from everyday chats (DailyDialog, BlendedSkillTalk, EmpatheticDialogues; our 11 test sentences that appear in them removed), 4000 steps, `tools/bench/convo_lm.py` + `tools/tune_lm.py` | it learned the style (chat-text perplexity 58 -> 35) but readings did not improve: 238 clips 31.9% -> 31.9% (weight and mix chosen on the other person), tuned person A 10.2% -> 10.6%, tuned person B 21.8% -> 20.2% (23 clips: one or two words) |
 
 ### Re-running the tests
