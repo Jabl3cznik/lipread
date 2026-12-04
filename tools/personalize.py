@@ -190,6 +190,50 @@ def load_items(cache_dir, ids_file, encode, model=None):
     return items
 
 
+class LoRALinear(torch.nn.Module):
+    """A frozen Linear layer plus a small trainable low-rank change (B @ A)."""
+
+    def __init__(self, base, r, alpha):
+        super().__init__()
+        self.base = base
+        self.A = torch.nn.Parameter(torch.empty(r, base.in_features))
+        torch.nn.init.kaiming_uniform_(self.A, a=5 ** 0.5)
+        self.B = torch.nn.Parameter(torch.zeros(base.out_features, r))
+        self.scale = alpha / r
+
+    def forward(self, x):
+        return self.base(x) + (x @ self.A.t() @ self.B.t()) * self.scale
+
+
+def add_lora(model, modules, r):
+    """Wrap every Linear layer inside `modules`; returns {key prefix: wrapper}."""
+    inside = {id(m) for top in modules for m in top.modules()}
+    wrapped = {}
+    for name, parent in list(model.named_modules()):
+        if id(parent) not in inside:
+            continue
+        for child_name, child in list(parent.named_children()):
+            if isinstance(child, torch.nn.Linear):
+                w = LoRALinear(child, r, 2 * r)
+                setattr(parent, child_name, w)
+                wrapped[f"{name}.{child_name}" if name else child_name] = w
+    return wrapped
+
+
+def merged_state(model, wrapped):
+    """The model's state dict with each low-rank change folded into its Linear weight."""
+    sd = model.state_dict()
+    if not wrapped:
+        return sd
+    out = {k: v for k, v in sd.items() if not any(k.startswith(p + ".") for p in wrapped)}
+    with torch.no_grad():
+        for p, w in wrapped.items():
+            out[p + ".weight"] = w.base.weight + w.scale * (w.B @ w.A)
+            if w.base.bias is not None:
+                out[p + ".bias"] = w.base.bias.detach().clone()
+    return out
+
+
 def cmd_train(a):
     global N_TRAINABLE_BLOCKS
     N_TRAINABLE_BLOCKS = a.blocks
@@ -218,11 +262,17 @@ def cmd_train(a):
     for p in model.parameters():
         p.requires_grad = False
     enc, _, trainable = split_encoder(model)
-    params = [p for b in trainable for p in b.parameters()]
-    if not getattr(a, "encoder_only", False):  # encoder-only: learn how this person's lips look,
-        params += list(model.decoder.parameters()) + list(model.ctc.parameters())  # not what they say
-    if enc.normalize_before:
-        params += list(enc.after_norm.parameters())
+    wrapped = {}
+    if getattr(a, "lora", 0):  # low-rank changes only (few numbers to learn: less over-fitting?)
+        wrapped = add_lora(model, trainable + ([] if getattr(a, "encoder_only", False) else [model.decoder]), a.lora)
+        params = [p for w in wrapped.values() for p in (w.A, w.B)]
+        a.average = 1
+    else:
+        params = [p for b in trainable for p in b.parameters()]
+        if not getattr(a, "encoder_only", False):  # encoder-only: learn how this person's lips look,
+            params += list(model.decoder.parameters()) + list(model.ctc.parameters())  # not what they say
+        if enc.normalize_before:
+            params += list(enc.after_norm.parameters())
     for p in params:
         p.requires_grad = True
     print(f"trainable parameters: {sum(p.numel() for p in params)/1e6:.1f}M")
@@ -235,7 +285,7 @@ def cmd_train(a):
 
     best = evaluate_loss()
     print(f"epoch 0  val loss {best:.3f}")
-    PW.save(model.state_dict(), a.out, original)
+    PW.save(merged_state(model, wrapped), a.out, original)
     bad = 0
     kept = []
     for ep in range(1, a.epochs + 1):
@@ -258,7 +308,7 @@ def cmd_train(a):
             del kept[a.average:]
         if v < best:
             best, bad = v, 0
-            PW.save(model.state_dict(), a.out, original)
+            PW.save(merged_state(model, wrapped), a.out, original)
         else:
             bad += 1
             if bad >= a.patience:
@@ -272,7 +322,7 @@ def cmd_train(a):
         v = evaluate_loss()
         print(f"average of best {len(kept)} rounds: val loss {v:.3f}")
         if v < best:
-            PW.save(model.state_dict(), a.out, original)
+            PW.save(merged_state(model, wrapped), a.out, original)
             print(f"saved averaged model to {a.out}")
     if blend < 1:
         # blend with the original: keeps the general skill (one take of a new sentence) and most
@@ -415,6 +465,8 @@ def main():
                        help="add N varied copies of each training clip (speed, mirror, shift, brightness); "
                             "not recommended: made fresh-sentence results worse in tests")
         p.add_argument("--average", type=int, default=1, help="average the best K training rounds")
+        p.add_argument("--lora", type=int, default=0,
+                       help="learn only low-rank changes of this rank (e.g. 8) instead of the full layers (experiment)")
         p.add_argument("--augment", action="store_true", help="randomly blank short stretches during training (not recommended: made results worse in tests)")
     p = sub.add_parser("evaluate"); p.add_argument("cache_dir"); p.add_argument("ids"); p.add_argument("--weights")
     p = sub.add_parser("shrink", help="rewrite older full-size model files to hold only what tuning changed")
