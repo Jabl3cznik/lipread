@@ -392,6 +392,46 @@ class Recognizer:
             out.append((text, float(h.score) + bonus))
         return out
 
+    def nbest_with_letters(self, enc, letters, beam=None):
+        """Beam search that only allows sentences whose words start with `letters`
+        (one per word, '?' = any): the person types the first letters as a hint."""
+        if getattr(self, "_letters_search", None) is None:
+            from espnet.nets.batch_beam_search import BatchBeamSearch
+            bs = self.avsr.beam_search
+            scorers = dict(bs.full_scorers)
+            scorers.update(bs.part_scorers)
+            self._letters = scoring.InitialsScorer(bs.token_list, bs.eos)
+            scorers["letters"] = self._letters
+            weights = dict(bs.weights)
+            weights["letters"] = 1.0
+            # pre-select tokens by the full score (it includes the letter rule), not the
+            # decoder alone, or the rule would leave almost nothing to choose from
+            self._letters_search = BatchBeamSearch(
+                beam_size=beam or bs.beam_size, vocab_size=bs.n_vocab, weights=weights, scorers=scorers,
+                sos=bs.sos, eos=bs.eos, token_list=bs.token_list, pre_beam_score_key="full").eval()
+        self._letters.set(letters)
+        with torch.no_grad():
+            hyps = self._letters_search(enc)
+        return [(self._text(h), float(h.score)) for h in hyps[:40]]
+
+    def with_letters(self, letters):
+        """Read the last utterance again (all its takes), allowing only sentences whose
+        words start with `letters`. Returns the text, or None if there is nothing to read."""
+        if not self.takes or not letters.strip():
+            return None
+        with self.lock:
+            encs = [e for e, _ in self.takes]
+            cands = list(dict.fromkeys(t for e in encs for t, _ in self.nbest_with_letters(e, letters)))
+            if not cands:
+                return None
+            if len(encs) == 1:
+                return cands[0]
+            toks = [self.tok(c) or [1] for c in cands]  # several takes: their evidence added up
+            vis = self._video(encs, toks)
+            lm = scoring.lm_scores(self.lm, toks, self.eos) if self.lm is not None else [0.0] * len(cands)
+            tot = [v + LM_WEIGHT * l for v, l in zip(vis, lm)]  # as _free() for several takes
+            return cands[max(range(len(cands)), key=tot.__getitem__)]
+
     def _free(self, takes):
         """Best free guess over all takes: (text, video score, alternatives)."""
         if len(takes) == 1:
