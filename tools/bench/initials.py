@@ -77,5 +77,40 @@ def report(d, res):
     print(f"({len(res)} clips; {sum(r['seconds'] for r in res.values()) / len(res):.1f} s per search)")
 
 
+
+def takes():
+    """Person A's 23 test sentences, two takes each (F10) read with the first letters."""
+    torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
+    from recognizer import Recognizer
+    rec = Recognizer()
+    d = json.load(open("data/bench/nbest_webcam_base.json"))
+    by = {}
+    for c in [l.strip() for l in open("data/bench/A_test.ids") if l.strip()]:
+        by.setdefault(" ".join(norm(d[c]["ref"])), []).append(c)
+    e1 = e2 = n = t = 0
+    for ref, cs in by.items():
+        if len(cs) < 2:
+            continue
+        ref = ref.split()
+        encs = [torch.load(f"data/cache/base/{c}.pt")["enc"] for c in cs[:2]]
+        rec.takes = [(encs[0], None)]
+        h1 = rec.with_letters(initials(ref))
+        rec.takes = [(e, None) for e in encs]
+        t0 = time.time()
+        h2 = rec.with_letters(initials(ref))
+        t += time.time() - t0
+        e1 += edit_distance(ref, norm(h1))
+        e2 += edit_distance(ref, norm(h2))
+        n += len(ref)
+        print(" ".join(ref), "|", h2, flush=True)
+    print(f"person A, 23 sentences with first letters: one take {100 * e1 / n:.1f}%, two takes (F10) "
+          f"{100 * e2 / n:.1f}% words wrong ({t / len(by):.1f} s per two-take reading)")
+
+
+if "--takes" in sys.argv:
+    takes()
+    sys.exit()
+
+
 if __name__ == "__main__":
     main()
