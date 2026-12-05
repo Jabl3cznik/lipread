@@ -142,7 +142,7 @@ class Recognizer:
             self.contacts = {w.lower() for l in self._lines(contacts) for w in re.findall(r"[A-Za-z']+", l)}
             print(f"Contacts: {len(self.contacts)} names from {contacts}")
         self.word_list, self.word_ref, self.word_examples = [], None, []
-        self.spelling, self.spell_takes = None, []
+        self.spelling, self.spell_takes, self.spell_reader = None, [], None
         if word_list:
             self.load_word_list(word_list, reference_clips, examples)
         self.learned, self.learned_ref, self.learned_path = [], {}, None
@@ -370,6 +370,11 @@ class Recognizer:
                 print(f"  (spelling: no magnet correction / own examples: {e})")
         self._spell_thread = threading.Thread(target=prepare, daemon=True)
         self._spell_thread.start()
+
+    def use_spell_reader(self, reader):
+        """Spell with another Recognizer (its own model, e.g. tuned on the person's alphabet
+        recordings, and its own load_spelling); dictation keeps this one's model."""
+        self.spell_reader, self.spelling = reader, reader.spelling
 
     def _list_scores(self, encs, forms, ref):
         """Video score of each item (its best form), added up over takes, minus the magnet
@@ -720,6 +725,11 @@ class Recognizer:
     def spell(self, path, again=False, landmarks=None, yaw=None):
         """One spelled letter (spelling list, load_spelling). again: another take of the
         same letter, read together with the earlier ones (F10). Returns the item's name."""
+        if self.spell_reader is not None:  # a model tuned on the person's letters (use_spell_reader)
+            r = self.spell_reader
+            name = r.spell(path, again, landmarks, yaw)
+            self.alternatives, self.source, self.confidence, self.last_yaw = r.alternatives, r.source, None, r.last_yaw
+            return name
         with self.lock:
             enc = self.encode_file(path, landmarks, yaw)
             self.spell_takes = (self.spell_takes if again else []) + [enc]

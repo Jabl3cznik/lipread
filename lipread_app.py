@@ -331,7 +331,18 @@ def make_recognizer(args, phrases=True):
     spell = getattr(args, "spelling", None) or SPELLING
     if phrases and not args.list and getattr(args, "spell_key", "") and os.path.exists(spell):
         os.makedirs(prof, exist_ok=True)
-        rec.load_spelling(spell, examples, cache_base=os.path.join(prof, "spelling"))
+        # a model tuned on the person's own alphabet recordings, for spelling only (README,
+        # "Single letters and spelling"): letters 65% -> 76% right; dictation keeps its model
+        sw = getattr(args, "spell_weights", None) or os.path.join(prof, "spell_model.pth")
+        if os.path.exists(sw):
+            print(f"Spelling with its own model: {sw}")
+            srec = Recognizer(weights=sw, fast=args.fast, mirror=args.mirror, reference_clips=refs,
+                              frontalize=not getattr(args, "no_turn_back", False),
+                              int8=not getattr(args, "full_precision", False))
+            srec.load_spelling(spell, examples, cache_base=os.path.join(prof, "spelling_tuned"))
+            rec.use_spell_reader(srec)
+        else:
+            rec.load_spelling(spell, examples, cache_base=os.path.join(prof, "spelling"))
     return rec
 
 
@@ -854,6 +865,9 @@ def main():
     ap.add_argument("--spell-key", default="<f7>",
                     help="spelling on/off: one letter per recording (its name, or alpha, bravo...), typed with "
                          "no space; '' to turn off")
+    ap.add_argument("--spell-weights", default=None,
+                    help="a model tuned on your alphabet recordings, used only for spelling "
+                         "(default: data/profiles/<name>/spell_model.pth if it exists)")
     ap.add_argument("--spell-case", choices=["name", "lower", "upper"], default="name",
                     help="spelled letters: name = first one capital (default), lower, upper")
     ap.add_argument("--no-learn", action="store_true",

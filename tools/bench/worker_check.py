@@ -3,7 +3,7 @@ as the camera loop sends them, the worker reads and "types" (pynput stubbed, typ
 printed). Checks it runs and shows where the time goes.
 
   python tools/bench/worker_check.py [--user angA_0_0] [clip.mp4 ...]
-  python tools/bench/worker_check.py --spell [--word grid] [--speaker s01]
+  python tools/bench/worker_check.py --spell [--word grid] [--speaker s01] [--spell-weights model.pth]
 
 Default clips: 4 of person A's test clips straight on and 1 turned 45 deg (the turn check
 must still turn it back), the last one also read again as an F10 take.
@@ -83,8 +83,9 @@ def run_spell(self):
     for r in rows:
         if r[5].strip() == "test":
             pick.setdefault(r[2], []).append(f"data/bench/letters/0_0/{spk}/{r[1]}.mp4")
-    if getattr(self.rec, "_spell_thread", None):
-        self.rec._spell_thread.join()  # the magnet correction / own examples, ready as in normal use
+    for r in (self.rec, self.rec.spell_reader):
+        if getattr(r, "_spell_thread", None):
+            r._spell_thread.join()  # the magnet correction / own examples, ready as in normal use
     self.toggle_spell()
     seq = [(pick[ch][0], False) for ch in word] + [(pick[word[-1]][1], True)]
     for path, again in seq:
@@ -105,6 +106,7 @@ def run_spell(self):
 
 
 APP.App.run = run_spell if "--spell" in sys.argv else run
-sys.argv = [sys.argv[0], "--user", user, "--no-daily", "--no-learn", "--skip-setup"]
+extra = ["--spell-weights", sys.argv[sys.argv.index("--spell-weights") + 1]] if "--spell-weights" in sys.argv else []
+sys.argv = [sys.argv[0], "--user", user, "--no-daily", "--no-learn", "--skip-setup"] + extra
 APP.main()
 print("typed:", "".join(typed).replace("<bs>", "⌫"))
