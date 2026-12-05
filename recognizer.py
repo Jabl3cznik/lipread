@@ -395,24 +395,45 @@ class Recognizer:
     # -- reading ---------------------------------------------------------
     def encode_file(self, path, landmarks=None):
         """landmarks: the face points of every frame of `path`, if the app already found
-        them while recording (LiveFaces); found here otherwise."""
+        them while recording (LiveFaces); found here otherwise.
+        The clip is decoded once (read_frames) and the frames are shared by the turn check,
+        the face finder and the mouth crop, which used to decode the file one to three times
+        each (the same pixels, so the same result)."""
         path, tmp = self._at_25fps(path)
         tmp2 = None
         try:
+            video = read_frames(path)
             if self.frontalize:
-                path, tmp2 = self._to_front(path)
+                path, tmp2 = self._to_front(path, video)
+                if tmp2:
+                    video = read_frames(path)
             if tmp or tmp2 or landmarks is None:  # other frames than the ones recorded
-                landmarks = self.pipe.landmarks_detector(path)
-            video = self.pipe.dataloader.load_data(path, landmarks)
+                landmarks = self._find_faces(video)
+            video = self._mouth_crop(video, landmarks)
         finally:
             for t in (tmp, tmp2):
                 if t:
                     os.remove(t)
         return self.encode_video(video)
 
-    def _to_front(self, path):
+    def _find_faces(self, video):
+        """The pipeline's LandmarksDetector.__call__, on frames already decoded."""
+        det = self.pipe.landmarks_detector
+        landmarks = det.detect(video, det.full_range_detector)
+        if all(lm is None for lm in landmarks):
+            landmarks = det.detect(video, det.short_range_detector)
+            assert any(lm is not None for lm in landmarks), "Cannot detect any frames in the video"
+        return landmarks
+
+    def _mouth_crop(self, video, landmarks):
+        """The pipeline's dataloader.load_data (video), on frames already decoded."""
+        dl = self.pipe.dataloader
+        video = torch.tensor(dl.video_process(video, landmarks))
+        return dl.video_transform(video) if dl.transform else video
+
+    def _to_front(self, path, frames=None):
         """See to_front(). Returns (path to read, temporary file or None)."""
-        path, tmp, self.last_yaw = to_front(path)
+        path, tmp, self.last_yaw = to_front(path, frames)
         return path, tmp
 
     @staticmethod
@@ -637,22 +658,39 @@ class Recognizer:
         return self.transcribe(path, use_phrases=False)[0]
 
 
-def to_front(path):
+def read_frames(path):
+    """All frames of a video as RGB, (T, H, W, 3) uint8: the same pixels as
+    torchvision.io.read_video (the reader's own way; both decode with PyAV) and as OpenCV's
+    VideoCapture (checked on the test clips), read faster."""
+    import av
+    import numpy as np
+    with av.open(path) as c:
+        s = c.streams.video[0]
+        s.thread_type = "AUTO"
+        frames = [f.to_ndarray(format="rgb24") for f in c.decode(s)]
+    return np.stack(frames) if frames else np.zeros((0, 1, 1, 3), np.uint8)
+
+
+def to_front(path, frames=None):
     """Someone facing the camera from the side (camera beside the screen): turn the face
     in the video back to the front (face_turn.py) when it is turned at least FRONT_MIN_YAW.
     Used for reading and for tuning (tools/personalize.py), so both see the same faces.
+    frames: the clip already decoded (read_frames), to save decoding it again.
     Returns (path to read, temporary file or None, yaw in degrees)."""
     import cv2
     import numpy as np
     import face_turn
-    cap = cv2.VideoCapture(path)
-    frames = []
-    while True:
-        ok, img = cap.read()
-        if not ok:
-            break
-        frames.append(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img)
-    cap.release()
+    if frames is not None:
+        frames = [cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) for img in frames]
+    else:
+        cap = cv2.VideoCapture(path)
+        frames = []
+        while True:
+            ok, img = cap.read()
+            if not ok:
+                break
+            frames.append(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img)
+        cap.release()
     # quick look first (every 5th frame, ~0.3 s): most faces are not turned
     lms = [l for l in face_turn.landmarks(frames[::5]) if l is not None]
     if not lms:  # no face found: leave it to the normal face tracker

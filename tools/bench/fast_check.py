@@ -2,12 +2,18 @@
 
   python tools/bench/fast_check.py run <tag>          # LIPREAD_FAST=0 for the old search
   python tools/bench/fast_check.py compare <tag_a> <tag_b>
+  python tools/bench/fast_check.py files              # clip file -> encoding, old way vs new
 
 run: the 69 test clips (person A 23 sentences x 2 takes, person B 23), mouth crops made
 once and cached (data/cache/speed_crops), read with the app's Recognizer (int8, untuned):
 one take (each clip: typed text, the 40 best guesses with scores, confidence, seconds)
 and F10 (both takes of each of A's sentences). Saved to data/bench/fast_<tag>.json.
 compare: how many clips read the same, words wrong (A, B, F10) and seconds per reading.
+files: the same clips written as the app writes them (gray, 25 fps, mp4v; cached in
+data/cache/speed_clips), then turned into encodings by Recognizer.encode_file (turn check on,
+as in the app) - with the face points given (as LiveFaces gives them) and without - and the
+old way (each stage decoding the file itself). Checks the turn angle and the encoding are
+identical and prints the seconds per clip of both.
 """
 import json
 import os
@@ -82,6 +88,53 @@ def run(tag):
     summary(tag, out)
 
 
+def files():
+    import numpy as np
+    import recognizer as R
+    torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
+    A, B, _ = clips()
+    rec = R.Recognizer(frontalize=True)
+    out_dir = "data/cache/speed_clips"
+    os.makedirs(out_dir, exist_ok=True)
+
+    def old_way(path, landmarks):  # encode_file as it was before read_frames
+        p2, tmp2, yaw = R.to_front(path)
+        if tmp2 or landmarks is None:
+            landmarks = rec.pipe.landmarks_detector(p2)
+        video = rec.pipe.dataloader.load_data(p2, landmarks)
+        if tmp2:
+            os.remove(tmp2)
+        return rec.encode_video(video), yaw
+
+    T = {"old, points given": [], "new, points given": [], "old, points found": [], "new, points found": []}
+    same = same_yaw = 0
+    for k, c in enumerate(A + B):
+        path = os.path.join(out_dir, c + ".mp4")
+        if not os.path.exists(path):
+            tmp_path, tmp = rec._at_25fps(f"data/ds/webcam/{c}.mkv")
+            os.replace(tmp_path, path) if tmp else __import__("shutil").copy(tmp_path, path)
+        lm = rec.pipe.landmarks_detector(path)
+        for found in (False, True):
+            give = None if found else [None if x is None else x.copy() for x in lm]
+            t = time.time()
+            e_old, yaw_old = old_way(path, give)
+            t1 = time.time()
+            give = None if found else [None if x is None else x.copy() for x in lm]
+            e_new = rec.encode_file(path, give)
+            t2 = time.time()
+            tag = "found" if found else "given"
+            T[f"old, points {tag}"].append(t1 - t)
+            T[f"new, points {tag}"].append(t2 - t1)
+            same += bool(torch.equal(e_old, e_new))
+            same_yaw += yaw_old == rec.last_yaw
+        if k % 10 == 0:
+            print(f"  {k + 1}/{len(A + B)}", flush=True)
+    n = 2 * len(A + B)
+    print(f"identical encodings: {same}/{n}, identical turn angle: {same_yaw}/{n}")
+    for k, v in T.items():
+        print(f"  {k}: {np.mean(v[1:]):.3f} s per clip (file to encoding)")
+
+
 def wer(rows, keys):
     e = n = 0
     for k in keys:
@@ -119,4 +172,4 @@ def compare(a, b):
 
 
 if __name__ == "__main__":
-    {"run": lambda: run(sys.argv[2]), "compare": lambda: compare(sys.argv[2], sys.argv[3])}[sys.argv[1]]()
+    {"files": files, "run": lambda: run(sys.argv[2]), "compare": lambda: compare(sys.argv[2], sys.argv[3])}[sys.argv[1]]()
