@@ -18,6 +18,9 @@ import threading
 import time
 
 OWN, PARTNER = "Me", "Other person"
+# the app's defaults (chosen with tools/bench/context_test.py; README, "Context: what was said before")
+MODEL = "Qwen/Qwen2.5-0.5B"
+WEIGHT, WORDS, ALWAYS = 0.0, 0.0, False  # (set from the test results)
 
 
 def sentence(t):
