@@ -47,6 +47,12 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
    START.bat --record data\spell_prompts.txt
    ```
    (without `--last` the prompts are the letter names instead of the spelling words).
+   Most accurate: record each letter 20 times instead (`--times 20`, into a fresh
+   `data\my_recordings` folder as for word lists) and tune a model used only for
+   spelling (about 30 minutes; dictation keeps its own model):
+   ```
+   .venv\Scripts\python.exe tools\personalize.py auto data\my_recordings\manifest.tsv data\profiles\<name>\spell_model.pth
+   ```
 8. To quit: click the camera window and press **Q**.
 9. **Let it learn from your dictation.** The app keeps each clip it read well, with
    the text that ended up typed (after any F10 or F8), in `data\profiles\<name>\daily`.
@@ -83,6 +89,7 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | `--no-learn` | do not remember what was typed (learned phrases, see below) |
 | `--no-daily` | do not keep well-read clips to tune on later (step 9) |
 | `--spell-key "<f6>"` | another key for spelling (default F7; `""` turns it off) |
+| `--spell-weights FILE` | spell with this model (default: `data\profiles\<name>\spell_model.pth` if it exists); a second reader takes ~0.7 GB more memory (2.5 -> 3.2 GB) |
 | `--spell-case lower` | spelled letters all lower case (`upper`: all capitals; default: the first one capital) |
 | `--mirror` | also read the mirrored video (no clear gain in tests) |
 

@@ -46,6 +46,7 @@ def main():
     ap.add_argument("--user", default="default")
     ap.add_argument("--manifest", default=os.path.join("data", "my_recordings", "manifest.tsv"))
     ap.add_argument("--spelling", default="spelling.txt")
+    ap.add_argument("--weights", help="read with this model (default: the one the app spells with)")
     ap.add_argument("--grid", help="a GRID speaker (tools/bench/letters.py cut): check the tool")
     a = ap.parse_args()
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
@@ -54,8 +55,13 @@ def main():
     import scoring
     import recognizer as R
     prof = enrollment.profile_dir(a.user)
-    weights = os.path.join(prof, "model.pth")
-    rec = R.Recognizer(weights=weights if os.path.exists(weights) and not a.grid else None, frontalize=True)
+    # the model the app spells with: spell_model.pth (tuned on your alphabet) if there is one
+    weights = a.weights or next((w for w in (os.path.join(prof, "spell_model.pth"), os.path.join(prof, "model.pth"))
+                                 if os.path.exists(w)), None)
+    if weights and not a.grid and os.path.basename(weights) == "spell_model.pth":
+        print("(spell_model.pth was tuned on these recordings: the numbers are optimistic; "
+              "record a few more after tuning to check it fairly)")
+    rec = R.Recognizer(weights=weights if not a.grid or a.weights else None, frontalize=True)
     items = rec._items(a.spelling)
     names, forms = [w for w, _, _ in items], [t for _, _, t in items]
     key = lambda t: " ".join(t.lower().replace("-", " ").split())
