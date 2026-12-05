@@ -3,9 +3,12 @@ as the camera loop sends them, the worker reads and "types" (pynput stubbed, typ
 printed). Checks it runs and shows where the time goes.
 
   python tools/bench/worker_check.py [--user angA_0_0] [clip.mp4 ...]
+  python tools/bench/worker_check.py --spell [--word grid] [--speaker s01]
 
 Default clips: 4 of person A's test clips straight on and 1 turned 45 deg (the turn check
 must still turn it back), the last one also read again as an F10 take.
+--spell: F7, the letters of --word (GRID letter clips, data/bench/letters, test split),
+the last letter again with F10 (another recording of it), F7.
 """
 import os
 import sys
@@ -72,7 +75,36 @@ def run(self):
               f"turn {self.rec.last_yaw if hasattr(self.rec, 'last_yaw') else None}", flush=True)
 
 
-APP.App.run = run
+def run_spell(self):
+    word = sys.argv[sys.argv.index("--word") + 1] if "--word" in sys.argv else "grid"
+    spk = sys.argv[sys.argv.index("--speaker") + 1] if "--speaker" in sys.argv else "s01"
+    rows = [l.split("\t") for l in open("data/bench/letters/index.tsv") if l.split("\t")[0] == spk]
+    pick = {}
+    for r in rows:
+        if r[5].strip() == "test":
+            pick.setdefault(r[2], []).append(f"data/bench/letters/0_0/{spk}/{r[1]}.mp4")
+    if getattr(self.rec, "_spell_thread", None):
+        self.rec._spell_thread.join()  # the magnet correction / own examples, ready as in normal use
+    self.toggle_spell()
+    seq = [(pick[ch][0], False) for ch in word] + [(pick[word[-1]][1], True)]
+    for path, again in seq:
+        frames = T.read_app_frames(path)
+        t0 = time.time()
+        stamped, keys = [], []
+        for k, f in enumerate(frames):
+            stamped.append((t0 + k / 25.0, f))
+            keys.append(self.faces.add(f))
+            time.sleep(1 / 25.0)
+        self.busy += 1
+        self.jobs.put(("spell", (stamped, keys), again))
+        while self.busy:
+            time.sleep(0.02)
+    self.toggle_spell()
+    while self.busy:
+        time.sleep(0.02)
+
+
+APP.App.run = run_spell if "--spell" in sys.argv else run
 sys.argv = [sys.argv[0], "--user", user, "--no-daily", "--no-learn", "--skip-setup"]
 APP.main()
 print("typed:", "".join(typed).replace("<bs>", "⌫"))

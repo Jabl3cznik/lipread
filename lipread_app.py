@@ -284,6 +284,9 @@ def draw_panel(view, lines):
     return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
 
+SPELLING = os.path.join(HERE, "spelling.txt")
+
+
 def make_recognizer(args, phrases=True):
     """Lip reader for this user: their tuned model, phrasebook and contacts if they exist."""
     import glob
@@ -304,7 +307,7 @@ def make_recognizer(args, phrases=True):
     # the person's own recordings of single words / commands, with their text: list items
     # are also matched against these (own examples)
     examples = {}
-    if args.list and phrases:
+    if phrases:
         for tsv, pc, tc in ((os.path.join(prof, "clips.tsv"), 1, 4),
                             (os.path.join("data", "my_recordings", "manifest.tsv"), 1, 2)):
             if os.path.exists(tsv):
@@ -325,6 +328,10 @@ def make_recognizer(args, phrases=True):
                      if phrases and not args.list and not getattr(args, "no_learn", False) else None)
     if args.list and phrases:
         warn_look_alikes(prof, args.list)
+    spell = getattr(args, "spelling", None) or SPELLING
+    if phrases and not args.list and getattr(args, "spell_key", "") and os.path.exists(spell):
+        os.makedirs(prof, exist_ok=True)
+        rec.load_spelling(spell, examples, cache_base=os.path.join(prof, "spelling"))
     return rec
 
 
@@ -471,6 +478,10 @@ class App:
             self.daily = daily.DailyClips(args.user, UNSURE)
         if getattr(args, "letters_key", None) and not args.record and not args.list:
             keys[args.letters_key] = self.toggle_letters
+        # F7: spelling - one letter per recording, typed with no space (spelling.txt)
+        self.spelling, self.spelled, self.last_spelled = False, "", ""
+        if getattr(args, "spell_key", None) and not args.record and not args.list and self.rec.spelling:
+            keys[args.spell_key] = self.toggle_spell
         self.hotkey = keyboard.GlobalHotKeys(keys)
         self.hotkey.start()
 
@@ -483,11 +494,28 @@ class App:
         if self.enroll:
             return
         if not self.recording:
-            if not self.last_typed:
+            if not (self.spelled if self.spelling else self.last_typed):
                 self.say("Nothing to repeat yet - use F9 first.")
                 return
             self.again_take = True
         self.toggle()
+
+    def toggle_spell(self):
+        """F7: spelling on / off. While on, each F9 recording is one letter - mouth its name
+        (bee) or its spelling word (bravo; these look clearly different on the lips) - typed
+        with no space; F10 reads the last letter again with both takes and replaces it.
+        F7 again ends the word with a space."""
+        if self.enroll or self.recording:
+            return
+        key = self.args.spell_key.strip("<>").upper()
+        if not self.spelling:
+            self.spelling, self.spelled, self.last_spelled = True, "", ""
+            self.say(f"SPELLING: one letter per {self.args.hotkey.strip('<>').upper()} "
+                     f"(say it, or alpha, bravo...). {key} to finish.", 5)
+            return
+        self.spelling = False
+        self.busy += 1
+        self.jobs.put(("spell_end", None, None))
 
     def toggle_letters(self):
         """F8, the first letters of the words, F8: the last utterance is read again with only
@@ -528,6 +556,27 @@ class App:
         elif key == keyboard.Key.backspace:
             self.letters = self.letters[:-1]
         self.letters_typed = len(self.letters)
+
+    def _read_spelled(self, frames, keys, again, path):
+        picked = retime_to_fps([(t, i) for i, (t, _) in enumerate(frames)])
+        write_clip([frames[i][1] for i in picked], path)
+        t = time.time()
+        lms, yaw = (self.faces.take([keys[i] for i in picked]) if self.faces and len(keys) == len(frames)
+                    else (None, None))
+        again = again and bool(self.last_spelled)
+        name = self.rec.spell(path, again=again, landmarks=lms, yaw=yaw)
+        os.remove(path)
+        if again:  # replace the last letter
+            self._remove(len(self.last_spelled))
+            self.spelled = self.spelled[:-len(self.last_spelled)]
+        case = getattr(self.args, "spell_case", "name")
+        text = name.upper() if case == "upper" or (case == "name" and not self.spelled) else name.lower()
+        self.keyboard.type(text)
+        self.spelled += text
+        self.last_spelled = text
+        others = [a for a in self.rec.alternatives if a != name][:4]
+        print(f"LETTER: {text}{'  [2+ takes]' if again else ''}   ({time.time() - t:.1f}s)"
+              + (f"   other guesses: {' '.join(others)}" if others else ""))
 
     def _remove(self, n):
         from pynput.keyboard import Key
@@ -577,6 +626,9 @@ class App:
                 print("Too short - mouth at least one full second.")
             elif self.sentences:
                 self._save_training_clip(frames)
+            elif self.spelling:
+                self.busy += 1
+                self.jobs.put(("spell", (frames, keys), self.again_take))
             else:
                 self.busy += 1
                 self.jobs.put((frames, keys, self.again_take))
@@ -615,6 +667,20 @@ class App:
         n = 0
         while True:
             frames, keys, again = self.jobs.get()
+            if frames in ("spell", "spell_end"):
+                try:
+                    if frames == "spell":
+                        n += 1
+                        self._read_spelled(keys[0], keys[1], again, os.path.join(self.tmpdir, f"spell{n}.mp4"))
+                    elif self.spelled:  # end of the spelled word
+                        self.keyboard.type(" ")
+                        print(f"SPELLED WORD: {self.spelled}\n")
+                        self.last_typed, self.spelled, self.last_spelled = "", "", ""
+                except Exception as e:
+                    print(f"Could not read that letter: {e}")
+                finally:
+                    self.busy -= 1
+                continue
             if frames == "letters":  # F8 hint: (letters, characters typed into the document)
                 try:
                     self._read_with_letters(keys, again)
@@ -725,6 +791,9 @@ class App:
                 view = draw_panel(view, panel)
             elif time.time() < self.message_until:
                 view = draw_panel(view, [(self.message, 0.6)])
+            if self.spelling:
+                cv2.putText(view, f"SPELLING: {self.spelled}_", (10, view.shape[0] - 20),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 200, 0), 2)
             if self.recording:
                 cv2.circle(view, (view.shape[1] - 25, 25), 12, (0, 0, 255), -1)
                 cv2.putText(view, "REC", (view.shape[1] - 85, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
@@ -782,6 +851,11 @@ def main():
     ap.add_argument("--letters-key", default="<f8>",
                     help="key to type the first letters of the words as a hint for the last reading "
                          "(press it, type the letters, press it again); '' to turn off")
+    ap.add_argument("--spell-key", default="<f7>",
+                    help="spelling on/off: one letter per recording (its name, or alpha, bravo...), typed with "
+                         "no space; '' to turn off")
+    ap.add_argument("--spell-case", choices=["name", "lower", "upper"], default="name",
+                    help="spelled letters: name = first one capital (default), lower, upper")
     ap.add_argument("--no-learn", action="store_true",
                     help="do not remember typed texts as learned phrases (data/profiles/<user>/learned.txt)")
     ap.add_argument("--no-daily", action="store_true",

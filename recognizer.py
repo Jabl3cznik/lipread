@@ -142,6 +142,7 @@ class Recognizer:
             self.contacts = {w.lower() for l in self._lines(contacts) for w in re.findall(r"[A-Za-z']+", l)}
             print(f"Contacts: {len(self.contacts)} names from {contacts}")
         self.word_list, self.word_ref, self.word_examples = [], None, []
+        self.spelling, self.spell_takes = None, []
         if word_list:
             self.load_word_list(word_list, reference_clips, examples)
         self.learned, self.learned_ref, self.learned_path = [], {}, None
@@ -190,14 +191,18 @@ class Recognizer:
         print(f"Templates: {len(self.templates)} sentence patterns from {path}")
 
     # -- 'magnet' reference ---------------------------------------------------
-    def _reference(self, path, items, refs):
+    def _reference(self, path, items, refs, forms=None):
         """Average video score of each item (text, tokens) over the person's reference
         clips. Some items fit almost any mouth movement; subtracting this average
-        stops them from winning too often. Cached next to `path`."""
+        stops them from winning too often. Cached next to `path`.
+        forms: token lists of each item's ways of writing it (scored as the best)."""
         refs = sorted(refs)
         if not refs:
             return None
-        key = hashlib.sha1(json.dumps([[w for w, _ in items], refs, str(self.weights)]).encode()).hexdigest()[:12]
+        if forms is not None and all(len(f) == 1 for f in forms):
+            forms = None  # one form each: the same as before (and the same cache)
+        names = [w for w, _ in items] if forms is None else [[w, f] for (w, _), f in zip(items, forms)]
+        key = hashlib.sha1(json.dumps([names, refs, str(self.weights)]).encode()).hexdigest()[:12]
         cache = os.path.splitext(path)[0] + f".reference-{key}.json"
         if os.path.exists(cache):
             return json.load(open(cache))
@@ -207,7 +212,8 @@ class Recognizer:
             return None
         sums = [0.0] * len(items)
         for enc in encs:
-            sums = [a + b for a, b in zip(sums, self._video([enc], [t for _, t in items]))]
+            sc = self._video([enc], [t for _, t in items]) if forms is None else self._list_scores([enc], forms, None)
+            sums = [a + b for a, b in zip(sums, sc)]
         ref = [x / len(encs) for x in sums]
         json.dump(ref, open(cache, "w"))
         return ref
@@ -319,22 +325,86 @@ class Recognizer:
             self._save_learned()
 
     # -- list mode -------------------------------------------------------
+    def _items(self, path):
+        """List lines: 'name', or 'name = form | form ...' (other ways of writing it, e.g.
+        'c = c | see | sea' or 'b = b | bee | bravo'): the item scores as its best-fitting
+        form. Returns [(name, [form texts], [token list per form])]."""
+        out = []
+        for line in self._lines(path):
+            name, eq, rest = line.partition("=")
+            name = name.strip()
+            texts = [f.strip() for f in rest.split("|") if f.strip()] if eq else [name]
+            pairs = [(f, t) for f, t in ((f, self.tok(f)) for f in texts) if t]
+            if name and pairs:
+                out.append((name, [f for f, _ in pairs], [t for _, t in pairs]))
+        return out
+
     def load_word_list(self, path, reference_clips=(), examples=None):
-        self.word_list = [(w, self.tok(w)) for w in self._lines(path)]
-        self.word_list = [(w, t) for w, t in self.word_list if t]
+        items = self._items(path)
+        self.word_list = [(w, ts[0]) for w, _, ts in items]
+        self.word_forms = [ts for _, _, ts in items]
+        self.word_form_texts = [fs for _, fs, _ in items]
         print(f"List mode: {len(self.word_list)} items from {path}")
-        self.word_ref = self._reference(path, self.word_list, reference_clips)
+        self.word_ref = self._reference(path, self.word_list, reference_clips, self.word_forms)
         if self.word_ref is None:
             print("  (no reference clips yet - record the setup for the 'magnet word' correction)")
         self.word_examples = self._examples(path, examples or {})
 
-    def _examples(self, path, examples):
+    def load_spelling(self, path, examples=None, cache_base=None):
+        """Spelling inside dictation: a list read only when asked (spell()), with the same
+        model, magnet correction (the setup recordings) and own examples as list mode.
+        Those two are worked out in the background (once; cached at cache_base, default
+        next to the list); until then letters are read without them."""
+        items = self._items(path)
+        names, texts, forms = [w for w, _, _ in items], [f for _, f, _ in items], [t for _, _, t in items]
+        self.spelling = {"names": names, "forms": forms, "ref": None, "examples": None}
+        print(f"Spelling: {len(names)} items from {path}")
+        base = cache_base or path
+
+        def prepare():
+            try:
+                ref = self._reference(base, [(w, f[0]) for w, f in zip(names, forms)], self.reference_clips, forms)
+                ex = self._examples(base, examples or {}, names, texts)
+                self.spelling.update(ref=ref, examples=ex)
+            except Exception as e:
+                print(f"  (spelling: no magnet correction / own examples: {e})")
+        self._spell_thread = threading.Thread(target=prepare, daemon=True)
+        self._spell_thread.start()
+
+    def _list_scores(self, encs, forms, ref):
+        """Video score of each item (its best form), added up over takes, minus the magnet
+        reference (scaled by the number of takes)."""
+        flat = [t for ts in forms for t in ts]
+        v = self._video(encs, flat)
+        sc, k = [], 0
+        for ts in forms:
+            sc.append(max(v[k:k + len(ts)]))
+            k += len(ts)
+        if ref:
+            sc = [x - MAGNET * len(encs) * r for x, r in zip(sc, ref)]
+        return sc
+
+    def read_list(self, encs, names, forms, ref=None, examples=None):
+        """The items of a list, best first (list mode and spelling)."""
+        sc = self._list_scores(encs, forms, ref)
+        if examples and any(examples):
+            sc = self._with_examples(sc, self._example_scores(encs, examples))
+        return [names[i] for i in sorted(range(len(sc)), key=lambda i: -sc[i])]
+
+    def _examples(self, path, examples, names=None, form_texts=None):
         """Encoder outputs of the person's own recordings of each list item
-        (examples: {clip path: text}); cached next to the list file."""
+        (examples: {clip path: text}, matched to the item's name or any of its forms);
+        cached next to the list file. Default: the list-mode list."""
+        if names is None:
+            names = [w for w, _ in self.word_list]
+            form_texts = getattr(self, "word_form_texts", None)
         key = lambda t: " ".join(re.findall(r"[a-z0-9']+", t.lower()))
-        want = {key(w): i for i, (w, _) in enumerate(self.word_list)}
+        want = {}
+        for i, w in enumerate(names):
+            for t in [w] + list((form_texts or [[]] * len(names))[i]):
+                want.setdefault(key(t), i)
         clips = sorted((p, want[key(t)]) for p, t in examples.items() if key(t) in want and os.path.exists(p))
-        out = [[] for _ in self.word_list]
+        out = [[] for _ in names]
         if not clips:
             return out
         h = hashlib.sha1(json.dumps([clips, str(self.weights)]).encode()).hexdigest()[:12]
@@ -361,7 +431,7 @@ class Recognizer:
             # Items without examples lose against those with them: through the app (person A,
             # 47 of 63 words with examples) the words with examples went 65% -> 91% right but
             # those without 82% -> ~32%. So examples are used only when every item has one.
-            missing = [w for (w, _), x in zip(self.word_list, out) if not x]
+            missing = [w for w, x in zip(names, out) if not x]
             print(f"  not used until every item has one - record these too: {', '.join(missing[:15])}"
                   + (" ..." if len(missing) > 15 else ""))
             return [[] for _ in out]
@@ -383,12 +453,13 @@ class Recognizer:
         ze = z([x if x is not None else m for x in ex])
         return [a + EXAMPLE_WEIGHT * b for a, b in zip(zs, ze)]
 
-    def _example_scores(self, encs):
+    def _example_scores(self, encs, examples=None):
         """Per list item: -(distance to its nearest own example), averaged over takes;
-        None for items without examples."""
-        out = [None] * len(self.word_list)
+        None for items without examples. Default: the list-mode list."""
+        examples = self.word_examples if examples is None else examples
+        out = [None] * len(examples)
         qs = [torch.nn.functional.normalize((e if e.dim() == 2 else e[0]).float(), dim=-1).numpy() for e in encs]
-        for i, exs in enumerate(self.word_examples):
+        for i, exs in enumerate(examples):
             if exs:
                 out[i] = -sum(min(scoring.dtw_distance(q, x) for x in exs) for q in qs) / len(qs)
         return out
@@ -576,14 +647,9 @@ class Recognizer:
         self.confidence = None
         with torch.no_grad():
             if self.word_list and use_phrases:  # list mode: always one of the items
-                toks = [t for _, t in self.word_list]
-                sc = self._video(encs, toks)
-                if self.word_ref:
-                    sc = [s - MAGNET * len(encs) * r for s, r in zip(sc, self.word_ref)]
-                if any(self.word_examples):
-                    sc = self._with_examples(sc, self._example_scores(encs))
-                order = sorted(range(len(sc)), key=lambda i: -sc[i])
-                self.alternatives = [self.word_list[i][0] for i in order[:N_ALTERNATIVES]]
+                forms = getattr(self, "word_forms", None) or [[t] for _, t in self.word_list]
+                ranked = self.read_list(encs, [w for w, _ in self.word_list], forms, self.word_ref, self.word_examples)
+                self.alternatives = ranked[:N_ALTERNATIVES]
                 self.source = "list"
                 return self.alternatives[0], True
             takes = [(e, nb if nb is not None else self._nbest(e)) for e, nb in takes]
@@ -650,6 +716,17 @@ class Recognizer:
             out = self.decode_takes(takes, use_phrases)
             self.takes = takes if self.word_list else self.takes
             return out
+
+    def spell(self, path, again=False, landmarks=None, yaw=None):
+        """One spelled letter (spelling list, load_spelling). again: another take of the
+        same letter, read together with the earlier ones (F10). Returns the item's name."""
+        with self.lock:
+            enc = self.encode_file(path, landmarks, yaw)
+            self.spell_takes = (self.spell_takes if again else []) + [enc]
+            sp = self.spelling
+            ranked = self.read_list(self.spell_takes, sp["names"], sp["forms"], sp["ref"], sp["examples"])
+            self.alternatives, self.source, self.confidence = ranked[:N_ALTERNATIVES], "spelling", None
+            return ranked[0]
 
     def transcribe_takes(self, paths, use_phrases=True):
         """Several recordings of the same utterance at once."""
