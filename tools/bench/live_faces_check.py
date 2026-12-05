@@ -39,7 +39,7 @@ for c in ids:
     frames = T.read_app_frames(f"data/ds/webcam/{c}.mkv")
     APP.write_clip(frames, tmp)
     keys = [faces.add(f) for f in frames]
-    lms = faces.take(keys, timeout=60)
+    lms, _ = faces.take(keys, timeout=60)
     file_lms = rec.pipe.landmarks_detector(tmp)
     for a, b in zip(lms or [], file_lms):
         total += 1

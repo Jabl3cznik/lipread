@@ -20,13 +20,19 @@ CULL = False  # drop face triangles that turned away (leaves a jagged far cheek 
 OVAL = None
 
 
+def new_face_mesh():
+    """A face mesh of its own (it follows the face from frame to frame, so one per thread)."""
+    import mediapipe as mp
+    return mp.solutions.face_mesh.FaceMesh(static_image_mode=False, max_num_faces=1, refine_landmarks=False,
+                                           min_detection_confidence=0.5, min_tracking_confidence=0.5)
+
+
 def face_mesh():
     global _MESH, OVAL
     if _MESH is None:
         import mediapipe as mp
         fm = mp.solutions.face_mesh
-        _MESH = fm.FaceMesh(static_image_mode=False, max_num_faces=1, refine_landmarks=False,
-                            min_detection_confidence=0.5, min_tracking_confidence=0.5)
+        _MESH = new_face_mesh()
         # face outline in drawing order
         edges = list(fm.FACEMESH_FACE_OVAL)
         nxt = dict(edges)
@@ -38,10 +44,10 @@ def face_mesh():
     return _MESH
 
 
-def landmarks(frames):
+def landmarks(frames, mesh=None):
     """(T, 468, 3) points in pixels (z in the same scale, smaller = nearer), None where
-    no face was found."""
-    mesh = face_mesh()
+    no face was found. mesh: another face mesh than the shared one (new_face_mesh)."""
+    mesh = mesh or face_mesh()
     out = []
     for im in frames:
         rgb = cv2.cvtColor(im, cv2.COLOR_GRAY2RGB) if im.ndim == 2 else cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
