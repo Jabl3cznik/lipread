@@ -437,6 +437,29 @@ class Cleanup:
             return tidy(raw)
 
 
+def setup_context(args, rec):
+    """What was said before (your sentences, --topic, --listen: the other person) re-ranks the
+    lip reader's free guesses (context.py). Returns (Context or None, Listener or None)."""
+    if args.list or args.record or getattr(args, "no_context", False):
+        return None, None
+    import context as CX
+    ctx = CX.Context(topic=getattr(args, "topic", None))
+    scorer = CX.Scorer(args.context_model or CX.MODEL, int8=getattr(args, "context_int8", False), background=True)
+    rec.set_context(ctx, scorer, CX.WEIGHT, CX.WORDS, always=CX.ALWAYS)
+    print(f"Context: your last sentences{', the topic ' + repr(ctx.topic) if ctx.topic else ''}"
+          f"{' and what the other person says' if args.listen else ''} help pick the words "
+          f"({args.context_model or CX.MODEL}, loading in the background)")
+    listener = None
+    if args.listen:
+        import listen
+        try:
+            listener = listen.Listener(lambda t: ctx.add(CX.PARTNER, t), model=args.listen_model).start()
+            print("Listening: what the other person says is written down (never saved) and used as context.")
+        except (ImportError, OSError) as e:
+            print(f"--listen is not available ({e}). {listen.install_hint()}")
+    return ctx, listener
+
+
 # ----------------------------------------------------------------------------
 # App
 # ----------------------------------------------------------------------------
@@ -447,6 +470,7 @@ class App:
         self.args = args
         print("Loading lip-reading model ...")
         self.rec = make_recognizer(args)
+        self.context, self.listener = setup_context(args, self.rec)
         import enrollment
         self.enroll = None
         if not args.record and (args.setup or (enrollment.status(args.user) == "new" and not args.skip_setup)):
@@ -606,6 +630,8 @@ class App:
         self._remove(typed + len(self.last_typed))  # the letters, then the previous reading
         self.keyboard.type(text + " ")
         self.last_typed = text + " "
+        if self.context:
+            self.context.replace_last_own(text)
         if self.learned_new:
             self.rec.forget(self.learned_new)
         self.learned_new = text if self.rec.learn(text) else None
@@ -737,6 +763,9 @@ class App:
                 if text:
                     self.keyboard.type(text + " ")
                     self.last_typed = text + " "
+                    if self.context:  # what you said is context for what you say next
+                        import context as CX
+                        (self.context.replace_last_own(text) if again else self.context.add(CX.OWN, text))
                     # learned phrases: F10 means the last reading was wrong, so a text first
                     # learned from it is dropped; the new reading is remembered
                     if again and self.learned_new:
@@ -802,6 +831,10 @@ class App:
                 view = draw_panel(view, panel)
             elif time.time() < self.message_until:
                 view = draw_panel(view, [(self.message, 0.6)])
+            heard = self.context.last_partner() if self.listener and self.context else None
+            if heard and not self.spelling and not self.sentences:
+                cv2.putText(view, f"THEY: {heard[-60:]}".encode("ascii", "replace").decode(),
+                            (10, view.shape[0] - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 255, 200), 2)
             if self.spelling:
                 cv2.putText(view, f"SPELLING: {self.spelled}_", (10, view.shape[0] - 20),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 200, 0), 2)
@@ -831,6 +864,8 @@ class App:
         cam.release()
         cv2.destroyAllWindows()
         self.hotkey.stop()
+        if self.listener:
+            self.listener.stop()
         if self.daily:
             while self.busy > 0:  # let the last reading finish, then keep its clips
                 time.sleep(0.1)
@@ -865,6 +900,18 @@ def main():
     ap.add_argument("--spell-key", default="<f7>",
                     help="spelling on/off: one letter per recording (its name, or alpha, bravo...), typed with "
                          "no space; '' to turn off")
+    ap.add_argument("--topic", default=None,
+                    help='what the conversation is about, e.g. "at the doctor": helps pick the words')
+    ap.add_argument("--listen", action="store_true",
+                    help="write down what the other person says (microphone, local Whisper; never saved) "
+                         "and use it to pick your words. Needs: pip install faster-whisper sounddevice")
+    ap.add_argument("--listen-model", default="base.en",
+                    help="Whisper model for --listen: tiny.en (fastest), base.en (default), small.en (best)")
+    ap.add_argument("--no-context", action="store_true",
+                    help="do not use what was said before to pick the words")
+    ap.add_argument("--context-model", default=None,
+                    help="text model that judges which guess fits the conversation (default: see context.py)")
+    ap.add_argument("--context-int8", action="store_true", help="8-bit text model: less memory")
     ap.add_argument("--spell-weights", default=None,
                     help="a model tuned on your alphabet recordings, used only for spelling "
                          "(default: data/profiles/<name>/spell_model.pth if it exists)")

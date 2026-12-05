@@ -17,8 +17,12 @@ next line of a transcript, with these contexts (NAME):
                  automatic) and the 2 turns before it. The matched turn itself is not shown.
                  Chosen knowing the sentence: a plausible conversation, not a recorded one.
   partner_wrong  the partner lines of another sentence (fixed shuffle): harm check
-  topic          one of 12 topics, picked for the sentence by the text model (zero-shot)
+  topic          one of 12 topics: the one under which the larger text model (1.5B) finds the
+                 sentence most likely, as a person would pick it
   topic_wrong    another sentence's topic (harm check)
+  partner_q      what the other person might have said before: written for each sentence by a
+                 text model (partner_q command) that may not use the sentence's words
+  partner_q_wrong  another sentence's line (harm check)
   all            topic + own_typed + partner
 eval: chosen = argmax(beam score + w * text model + c * words); w and c are fit on one
 person and tested on the other. Paired bootstrap against the text model without context.
@@ -51,7 +55,8 @@ TOPICS = ["health", "food and drink", "home", "family and friends", "travel", "w
 STOP = set("a an the i you he she it we they me my your our their his her its is are was were be been am "
            "to of in on at for with and or but so do does did not no yes this that these those there here "
            "have has had will would can could should please very just some any".split())
-NAMES = ["none", "own_typed", "own_true", "partner", "partner_wrong", "topic", "topic_wrong", "all"]
+NAMES = ["none", "own_typed", "own_true", "partner", "partner_wrong", "partner_q", "partner_q_wrong",
+         "topic", "topic_wrong", "all"]
 
 
 def words(t):
@@ -149,8 +154,9 @@ def cmd_topics(model):
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
     topic = {}
     for s in sorted({v["ref"] for v in ctx.values()}):
-        p = f'Sentence: "{s}"\nThe sentence is about'
-        lp = [sc.score(p, [t])[0] for t in TOPICS]  # (written as a sentence: " Health.")
+        # the topic under which the sentence is most likely (what a person saying it would
+        # pick from the 12); asking the model "what is this about?" gave poor labels
+        lp = [sc.score(C.make_prompt([], t), [s.upper()])[0] for t in TOPICS]
         topic[s] = TOPICS[int(np.argmax(lp))]
     sents = sorted(topic)
     rng = random.Random(1)
@@ -163,12 +169,57 @@ def cmd_topics(model):
         print(f"  {topic[s]:>18}: {s}")
 
 
+def cmd_partner_q(model="Qwen/Qwen2.5-1.5B-Instruct"):
+    """A second partner context: what the other person might have said just before, written by
+    a text model for each sentence, but forbidden to use the sentence's words (content words,
+    and their plural/-ing forms): it may prime the topic, not hand over the words."""
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
+    tok = AutoTokenizer.from_pretrained(model)
+    lm = AutoModelForCausalLM.from_pretrained(model, torch_dtype=torch.float32).eval()
+    ctx = json.load(open(CTX))
+    stem = lambda w: re.sub(r"(ing|es|s|ed)$", "", w)
+    out = {}
+    for s in sorted({v["ref"] for v in ctx.values()}):
+        content = sorted({w for w in words(s) if w not in STOP})
+        msg = [{"role": "user", "content":
+                f'In a conversation, someone replies: "{s}"\nWrite the one short sentence the OTHER person '
+                f'said just before that reply. Do not use any of these words: {", ".join(content)}. '
+                f'Answer with that sentence only.'}]
+        x = tok.apply_chat_template(msg, add_generation_prompt=True, return_tensors="pt")
+        best = None
+        for k in range(6):
+            with torch.no_grad():
+                y = lm.generate(x, max_new_tokens=32, do_sample=k > 0, temperature=0.9, top_p=0.95,
+                                pad_token_id=tok.eos_token_id)
+            q = tok.decode(y[0, x.shape[1]:], skip_special_tokens=True).strip().strip('"').split("\n")[0]
+            shared = {stem(w) for w in words(q)} & {stem(w) for w in content}
+            if q and not shared:
+                best = q
+                break
+        out[s] = best  # None: every try reused a word of the sentence - no context then
+        print(f"  {s!r} <- {best!r}", flush=True)
+    sents = sorted(out)
+    rng = random.Random(2)
+    perm = sents[:]
+    while any(a == b for a, b in zip(perm, sents)):
+        rng.shuffle(perm)
+    wrong = dict(zip(sents, perm))
+    for v in ctx.values():
+        v["partner_q"] = [[C.PARTNER, out[v["ref"]]]] if out[v["ref"]] else []
+        v["partner_q_wrong"] = [[C.PARTNER, out[wrong[v["ref"]]]]] if out[wrong[v["ref"]]] else []
+    json.dump(ctx, open(CTX + ".tmp", "w"), indent=1)
+    os.replace(CTX + ".tmp", CTX)  # (scoring may be reading it)
+    print(f"{sum(1 for q in out.values() if q)}/{len(out)} sentences got a line without their words")
+
+
 def lines_for(v, name):
     if name == "none":
         return [], None
     if name in ("own_typed", "own_true"):
         return [(C.OWN, t) for t in v[name]], None
-    if name in ("partner", "partner_wrong"):
+    if name in ("partner", "partner_wrong", "partner_q", "partner_q_wrong"):
         return [tuple(x) for x in v[name]], None
     if name in ("topic", "topic_wrong"):
         return [], v[name]
@@ -345,7 +396,7 @@ def cmd_eval2(model, int8, names=("none", "partner", "topic", "all", "partner_wr
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["contexts", "topics", "score", "eval", "eval2"])
+    ap.add_argument("cmd", choices=["contexts", "topics", "partner_q", "score", "eval", "eval2"])
     ap.add_argument("--ctx", default="none")
     ap.add_argument("--model", default="Qwen/Qwen2.5-0.5B")
     ap.add_argument("--int8", action="store_true")
@@ -354,6 +405,8 @@ if __name__ == "__main__":
         cmd_contexts()
     elif a.cmd == "topics":
         cmd_topics(a.model)
+    elif a.cmd == "partner_q":
+        cmd_partner_q()
     elif a.cmd == "score":
         for name in a.ctx.split(","):
             cmd_score(name, a.model, a.int8)

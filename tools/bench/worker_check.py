@@ -4,11 +4,14 @@ printed). Checks it runs and shows where the time goes.
 
   python tools/bench/worker_check.py [--user angA_0_0] [clip.mp4 ...]
   python tools/bench/worker_check.py --spell [--word grid] [--speaker s01] [--spell-weights model.pth]
+  python tools/bench/worker_check.py --context [--partner "line|line|..."] [--topic T] [--no-context]
 
 Default clips: 4 of person A's test clips straight on and 1 turned 45 deg (the turn check
 must still turn it back), the last one also read again as an F10 take.
 --spell: F7, the letters of --word (GRID letter clips, data/bench/letters, test split),
 the last letter again with F10 (another recording of it), F7.
+--context: waits for the context text model, adds the --partner lines (one before each clip,
+as --listen would) and prints the context after each reading (own lines, F10 replacing).
 """
 import os
 import sys
@@ -56,9 +59,18 @@ clips = [a for a in sys.argv[1:] if a.endswith(".mp4")] or (
     [f"data/bench/angle_clips/A_0_0/p1_00{k}.mp4" for k in (1, 2, 3, 4)] + ["data/bench/angle_clips/A_45_0/p1_005.mp4"])
 
 
+partner = sys.argv[sys.argv.index("--partner") + 1].split("|") if "--partner" in sys.argv else []
+
+
 def run(self):
+    if "--context" in sys.argv:  # wait for the text model, as after a minute of normal use
+        while self.rec.ctx_scorer is not None and not self.rec.ctx_scorer.ready and self.rec.ctx_scorer.error is None:
+            time.sleep(0.2)
     for i, c in enumerate(clips + clips[-1:]):
         again = i == len(clips)
+        if self.context is not None and i < len(partner) and partner[i]:
+            import context as CX
+            self.context.add(CX.PARTNER, partner[i])  # as if --listen had heard it
         frames = T.read_app_frames(c)
         t0 = time.time()
         stamped, keys = [], []
@@ -73,6 +85,8 @@ def run(self):
             time.sleep(0.02)
         print(f"  {os.path.basename(os.path.dirname(c))}/{os.path.basename(c)}{' (F10)' if again else ''}: "
               f"turn {self.rec.last_yaw if hasattr(self.rec, 'last_yaw') else None}", flush=True)
+        if "--context" in sys.argv and self.context is not None:
+            print("  context now:\n    " + self.context.prompt().replace("\n", "\n    "), flush=True)
 
 
 def run_spell(self):
@@ -107,6 +121,10 @@ def run_spell(self):
 
 APP.App.run = run_spell if "--spell" in sys.argv else run
 extra = ["--spell-weights", sys.argv[sys.argv.index("--spell-weights") + 1]] if "--spell-weights" in sys.argv else []
+for opt in ("--topic", "--context-model"):
+    if opt in sys.argv:
+        extra += [opt, sys.argv[sys.argv.index(opt) + 1]]
+extra += ["--no-context"] if "--no-context" in sys.argv else []
 sys.argv = [sys.argv[0], "--user", user, "--no-daily", "--no-learn", "--skip-setup"] + extra
 APP.main()
 print("typed:", "".join(typed).replace("<bs>", "⌫"))
