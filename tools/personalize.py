@@ -161,7 +161,7 @@ def cmd_prepare(a):
                     os.remove(front)
             feats = frozen_features(model, video)
             torch.save({"text": text, "video": video, "feats": feats, "blocks": N_TRAINABLE_BLOCKS}, out)
-            print(f"prepared {cid} ({video.shape[0]} frames)", flush=True)
+            print(f"prepared {cid} ({video.shape[1]} frames)", flush=True)
 
 
 def loss_fn(model, feats, ys, ctc_weight):

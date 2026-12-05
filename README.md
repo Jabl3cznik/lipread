@@ -35,8 +35,20 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
    want to give). The last utterance (all its takes) is read again, allowing only
    sentences whose words start with those letters, and the text is replaced; the letters
    you typed are removed. This cuts the errors to about a third (see "First letters").
-7. To quit: click the camera window and press **Q**.
-8. **Let it learn from your dictation.** The app keeps each clip it read well, with
+7. **Spell a name or word letter by letter: press F7.** Each F9 recording is then one
+   letter, typed with no space (the first one as a capital): mouth the letter's name
+   (*bee*) or, better, its spelling word (*bravo* - the words look clearly different on
+   the lips; b/p, d/t and c/z do not). F10 reads the last letter again together with
+   the new take and replaces it. F7 again ends the word with a space. Record the
+   alphabet a few times first so the app knows how *you* mouth each letter (see
+   "Single letters and spelling"):
+   ```
+   .venv\Scripts\python.exe tools\word_prompts.py spelling.txt --times 3 --last > data\spell_prompts.txt
+   START.bat --record data\spell_prompts.txt
+   ```
+   (without `--last` the prompts are the letter names instead of the spelling words).
+8. To quit: click the camera window and press **Q**.
+9. **Let it learn from your dictation.** The app keeps each clip it read well, with
    the text that ended up typed (after any F10 or F8), in `data\profiles\<name>\daily`.
    It drops single takes it was unsure about. Once 30 or more are kept, it suggests
    tuning again; close the app and run
@@ -67,9 +79,11 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | `--phrase-margin 15` | use phrases more readily (default 10; lower it if wrong phrases appear) |
 | `--contacts names.txt` | names you use; recognised more often inside sentences (default: `data\profiles\<name>\contacts.txt`) |
 | `--list words.txt` | list mode: always answer with one item of the list (single words, commands, names) |
-| `--letters-key "<f7>"` | another key for the first-letters hint (default F8; `""` turns it off) |
+| `--letters-key "<f6>"` | another key for the first-letters hint (default F8; `""` turns it off) |
 | `--no-learn` | do not remember what was typed (learned phrases, see below) |
-| `--no-daily` | do not keep well-read clips to tune on later (step 8) |
+| `--no-daily` | do not keep well-read clips to tune on later (step 9) |
+| `--spell-key "<f6>"` | another key for spelling (default F7; `""` turns it off) |
+| `--spell-case lower` | spelled letters all lower case (`upper`: all capitals; default: the first one capital) |
 | `--mirror` | also read the mirrored video (no clear gain in tests) |
 
 ## Phrasebook: your own phrases, typed exactly
@@ -843,7 +857,7 @@ Keeping only the readings it was sure of is about as good as being told the true
 and better than keeping everything (the unsure readings are half wrong and taught it
 mistakes: F10 3.9% -> 5.5%). The gain is modest (one take: about 5 words fewer wrong on
 the 46 test clips) and was measured on one person. The app now keeps such clips (and the
-ones fixed with F10 or F8) and `tools\personalize.py daily <name>` tunes on them (Use, step 8).
+ones fixed with F10 or F8) and `tools\personalize.py daily <name>` tunes on them (Use, step 9).
 
 ### Your own examples (commands, single words)
 
