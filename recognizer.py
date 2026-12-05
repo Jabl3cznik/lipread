@@ -43,6 +43,13 @@ SPM = os.path.join("benchmarks", "spm", "unigram5000.model")
 PHRASE_MARGIN = 10.0
 CONTACT_BONUS = 4.0   # tested 2/4/8: 4 balances names found vs names wrongly inserted
 MAGNET = 1.0          # strength of the 'magnet word' correction in list mode
+# List mode with the person's own example recordings of the items (LipLearner-style):
+# a new clip is also matched against them (encoder outputs, time-warped), and both scores
+# are added after scaling: z(list score) + EXAMPLE_WEIGHT * z(example score). Person A,
+# 37 words, examples cut from other sentences (tools/bench/own_examples.py): list mode
+# 73% right -> 81% with 1 example per word, 87% with 2, 89% with 3, 94% with ~5.
+EXAMPLE_WEIGHT = 1.0
+EXAMPLES_MAX = 10     # most examples used per item (each costs a few ms per reading)
 # Phrasebook decision with reference clips (rule "R1", tests in tools/bench/phrasebook.py):
 # pick the phrase with the best magnet-corrected score, use it if its video score
 # + PHRASE_BONUS (per take) beats the free guess's video score + LM_WEIGHT * its
@@ -80,7 +87,7 @@ UNSURE = 0.5
 class Recognizer:
     def __init__(self, weights=None, fast=False, mirror=False, phrases=None, device=None,
                  phrase_margin=PHRASE_MARGIN, contacts=None, word_list=None, reference_clips=(),
-                 templates=None, frontalize=False, int8=True, learned=None):
+                 templates=None, frontalize=False, int8=True, learned=None, examples=None):
         self.reference_clips = sorted(reference_clips)
         self.lock = threading.RLock()  # the model is shared with the learned-phrase thread
         self._ref_encs = None     # encoder output of the reference clips (cached)
@@ -128,9 +135,9 @@ class Recognizer:
         if contacts:
             self.contacts = {w.lower() for l in self._lines(contacts) for w in re.findall(r"[A-Za-z']+", l)}
             print(f"Contacts: {len(self.contacts)} names from {contacts}")
-        self.word_list, self.word_ref = [], None
+        self.word_list, self.word_ref, self.word_examples = [], None, []
         if word_list:
-            self.load_word_list(word_list, reference_clips)
+            self.load_word_list(word_list, reference_clips, examples)
         self.learned, self.learned_ref, self.learned_path = [], {}, None
         self._learn_thread = None
         if learned:
@@ -306,13 +313,71 @@ class Recognizer:
             self._save_learned()
 
     # -- list mode -------------------------------------------------------
-    def load_word_list(self, path, reference_clips=()):
+    def load_word_list(self, path, reference_clips=(), examples=None):
         self.word_list = [(w, self.tok(w)) for w in self._lines(path)]
         self.word_list = [(w, t) for w, t in self.word_list if t]
         print(f"List mode: {len(self.word_list)} items from {path}")
         self.word_ref = self._reference(path, self.word_list, reference_clips)
         if self.word_ref is None:
             print("  (no reference clips yet - record the setup for the 'magnet word' correction)")
+        self.word_examples = self._examples(path, examples or {})
+
+    def _examples(self, path, examples):
+        """Encoder outputs of the person's own recordings of each list item
+        (examples: {clip path: text}); cached next to the list file."""
+        key = lambda t: " ".join(re.findall(r"[a-z0-9']+", t.lower()))
+        want = {key(w): i for i, (w, _) in enumerate(self.word_list)}
+        clips = sorted((p, want[key(t)]) for p, t in examples.items() if key(t) in want and os.path.exists(p))
+        out = [[] for _ in self.word_list]
+        if not clips:
+            return out
+        h = hashlib.sha1(json.dumps([clips, str(self.weights)]).encode()).hexdigest()[:12]
+        cache = os.path.splitext(path)[0] + f".examples-{h}.pt"
+        encs = torch.load(cache) if os.path.exists(cache) else {}
+        todo = [p for p, _ in clips if p not in encs]
+        if todo:
+            print(f"  reading {len(todo)} of your own example recordings of the list items (once)...")
+            for p in todo:
+                try:
+                    with self.lock:
+                        e = self.encode_file(p)
+                    e = e if e.dim() == 2 else e[0]
+                    encs[p] = torch.nn.functional.normalize(e.float(), dim=-1).half()
+                except Exception:
+                    encs[p] = None
+            torch.save(encs, cache)
+        for p, i in clips[::-1]:  # newest file names last: keep the most recent examples
+            if encs.get(p) is not None and len(out[i]) < EXAMPLES_MAX:
+                out[i].append(encs[p].float().numpy())
+        n = sum(1 for x in out if x)
+        print(f"  own examples: {sum(len(x) for x in out)} recordings of {n} of the {len(out)} items")
+        return out
+
+    @staticmethod
+    def _with_examples(sc, ex):
+        """z(list score) + EXAMPLE_WEIGHT * z(example score); items without examples get
+        the average example score."""
+        def z(v):
+            m = sum(v) / len(v)
+            sd = math.sqrt(sum((x - m) ** 2 for x in v) / len(v)) or 1.0
+            return [(x - m) / sd for x in v]
+        have = [x for x in ex if x is not None]
+        zs = z(sc)
+        if len(have) < 2:
+            return zs
+        m = sum(have) / len(have)
+        ze = z([x if x is not None else m for x in ex])
+        return [a + EXAMPLE_WEIGHT * b for a, b in zip(zs, ze)]
+
+    def _example_scores(self, encs):
+        """Per list item: -(distance to its nearest own example), averaged over takes;
+        None for items without examples."""
+        out = [None] * len(self.word_list)
+        qs = [torch.nn.functional.normalize((e if e.dim() == 2 else e[0]).float(), dim=-1).numpy() for e in encs]
+        for i, exs in enumerate(self.word_examples):
+            if exs:
+                out[i] = -sum(min(scoring.dtw_distance(q, x) for x in exs) for q in qs) / len(qs)
+        return out
 
     # -- reading ---------------------------------------------------------
     def encode_file(self, path, landmarks=None):
@@ -473,6 +538,8 @@ class Recognizer:
                 sc = self._video(encs, toks)
                 if self.word_ref:
                     sc = [s - MAGNET * len(encs) * r for s, r in zip(sc, self.word_ref)]
+                if any(self.word_examples):
+                    sc = self._with_examples(sc, self._example_scores(encs))
                 order = sorted(range(len(sc)), key=lambda i: -sc[i])
                 self.alternatives = [self.word_list[i][0] for i in order[:N_ALTERNATIVES]]
                 self.source = "list"

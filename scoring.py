@@ -212,3 +212,20 @@ class InitialsScorer(BatchScorerInterface):
         pend = (body[:, -1] == self.space) if body.shape[1] else torch.zeros(len(ys), dtype=torch.bool)
         out = torch.where(pend.unsqueeze(1), self.pending[k], self.normal[k])
         return out.to(xs.dtype), None
+
+
+def dtw_distance(a, b):
+    """Mean cosine distance along the best time alignment of two encoder outputs
+    (Ta x D and Tb x D, rows normalised to length 1)."""
+    import numpy as np
+    c = 1.0 - a @ b.T
+    Ta, Tb = c.shape
+    D = np.full((Ta + 1, Tb + 1), np.inf)
+    L = np.zeros((Ta + 1, Tb + 1))
+    D[0, 0] = 0.0
+    for i in range(1, Ta + 1):
+        for j in range(1, Tb + 1):
+            d, l = min((D[i - 1, j - 1], L[i - 1, j - 1]), (D[i - 1, j], L[i - 1, j]), (D[i, j - 1], L[i, j - 1]))
+            D[i, j] = c[i - 1, j - 1] + d
+            L[i, j] = l + 1
+    return D[Ta, Tb] / L[Ta, Tb]

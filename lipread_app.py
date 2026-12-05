@@ -279,6 +279,17 @@ def make_recognizer(args, phrases=True):
     contacts = args.contacts or os.path.join(prof, "contacts.txt")
     # the person's own setup recordings are the reference for list mode
     refs = glob.glob(os.path.join(prof, "clips", "*.mp4")) + glob.glob(os.path.join("data", "my_recordings", "*.mp4"))
+    # the person's own recordings of single words / commands, with their text: list items
+    # are also matched against these (own examples)
+    examples = {}
+    if args.list and phrases:
+        for tsv, pc, tc in ((os.path.join(prof, "clips.tsv"), 1, 4),
+                            (os.path.join("data", "my_recordings", "manifest.tsv"), 1, 2)):
+            if os.path.exists(tsv):
+                for l in open(tsv, encoding="utf-8"):
+                    f = l.rstrip("\n").split("\t")
+                    if len(f) > max(pc, tc):
+                        examples[os.path.abspath(f[pc])] = f[tc]
     rec = Recognizer(weights=args.weights or (personal if os.path.exists(personal) else None),
                      fast=args.fast, mirror=args.mirror, phrase_margin=args.phrase_margin,
                      phrases=book if phrases and os.path.exists(book) else None,
@@ -287,6 +298,7 @@ def make_recognizer(args, phrases=True):
                      templates=templates if phrases and os.path.exists(templates) else None,
                      frontalize=not getattr(args, "no_turn_back", False),
                      int8=not getattr(args, "full_precision", False),
+                     examples=examples,
                      learned=os.path.join(prof, "learned.txt")
                      if phrases and not args.list and not getattr(args, "no_learn", False) else None)
     if args.list and phrases:
