@@ -122,6 +122,9 @@ class Recognizer:
             for m in (self.model.encoder, self.model.decoder, self.lm):
                 if m is not None:
                     q(m)
+        # faster search, same results (fast_decoding.py; LIPREAD_FAST=0 turns it off)
+        import fast_decoding
+        self.fast = fast_decoding.install(self.model.decoder, self.avsr.beam_search, nbest=40)
         self.eos = self.model.odim - 1
         self.mirror = mirror
         self.phrase_margin = phrase_margin
@@ -485,6 +488,9 @@ class Recognizer:
             self._letters_search = BatchBeamSearch(
                 beam_size=beam or bs.beam_size, vocab_size=bs.n_vocab, weights=weights, scorers=scorers,
                 sos=bs.sos, eos=bs.eos, token_list=bs.token_list, pre_beam_score_key="full").eval()
+            if self.fast:
+                import fast_decoding
+                fast_decoding.exact_stop(self._letters_search, nbest=40)
         self._letters.set(letters)
         with torch.no_grad():
             hyps = self._letters_search(enc)
