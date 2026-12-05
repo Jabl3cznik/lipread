@@ -929,15 +929,37 @@ What changed in the app (and is used by spelling, F7):
   either can be mouthed. Having them there costs plain letters 1-4 points (58.6% vs
   60.0% straight on); delete the last form of each line to drop them.
 
+**A spelling model tuned on your own letters** (Use, step 7: 20 recordings per letter,
+`personalize.py auto` into `spell_model.pth`; used only while spelling, through
+`Recognizer.use_spell_reader`). Tested on 2 of the test speakers (s01, s07; 500 reads per
+cell, +-4 points), tuned like the app but with one run instead of three averaged (to save
+time; three may be steadier). Own examples (10 of the 20 per letter) and magnet as
+above:
+
+| Camera (yaw, pitch) | Alphabet 10x, not tuned (1 / 2 / 3 takes) | **+ spelling model** (1 / 2 / 3 takes) | same-looking letters counted right (tuned) |
+|---|---|---|---|
+| straight on (0, 0) | 62% / 70% / 76% | **76% / 86% / 90%** | 90% |
+| 30 deg to the side (30, 0) | 58% / 66% / 69% | **74% / 81% / 88%** | 88% |
+| 30 deg to the other side (-30, 0) | 52% / 63% / 69% | **64% / 75% / 81%** | 81% |
+| 45 deg to the side (45, 0) | 52% / 59% / 66% | **60% / 70% / 74%** | 78% |
+| 20 deg above (0, 20) | 57% / 67% / 71% | **73% / 82% / 89%** | 87% |
+| 20 deg below (0, -20) | 57% / 64% / 67% | **70% / 78% / 84%** | 85% |
+
+The best speaker (s07) reached 86% in one take and 96% with three, straight on. With
+the tuned model the own examples add little (one take 78% with the magnet alone, 76%
+with examples too: noise). The dev speaker (s02) gained the same way (67% -> 76%).
+
 **What does not reach 100%: plain letters, at any angle.** About half of the errors
 left (287 of 552 straight on) are letters whose names look the same on the lips; the
 sound that differs is made behind the lips: bee/pee; see/dee/ee/gee/tee/zee; you/queue;
 ess/ex; ay/aitch/jay/kay; eye/why; el/en. Most common: p->b, d->c, t->c, u->q, s->x.
 Counted as right when only a same-looking letter was chosen, the reader is at 82%
-straight on (67% at 45 deg): even a perfect lip reader would not tell p from b. More
-takes help less than for words (60% -> 73% with three).
+straight on (67% at 45 deg; 90% with the spelling model): even a perfect lip reader would
+not tell p from b. The best that was measured for plain letters is 90% with the
+spelling model and three takes straight on (96% for one speaker); no angle or setup
+reached 100%.
 
-**Spelling words are the way to 100%.** "papa" and "bravo", "delta" and "tango" look
+**Spelling words are the likely way to 100%** (not measured). "papa" and "bravo", "delta" and "tango" look
 different on the lips. GRID has no spelling words, so how well they read could not be
 measured here. Record them (Use, step 7: `word_prompts.py spelling.txt --times 3 --last`)
 and check how well they read for **you** with
@@ -982,7 +1004,7 @@ LIPREAD_FAST=0 python tools/bench/fast_check.py run base ; python tools/bench/fa
 python tools/bench/fast_check.py files ; python tools/bench/live_turn_check.py ; python tools/bench/worker_check.py   # decode once, live turn angle, app worker
 python tools/bench/auto_phrasebook.py data/bench/pb_auto.npz data/bench/nbest.json ; python tools/bench/learned_check.py  # learned phrases
 python tools/bench/initials.py ; python tools/bench/initials.py --takes                     # first letters
-python tools/bench/letters.py cut|refs|render <angle>|read base <angle>|summary ; python tools/bench/spell_check.py --grid s01   # single letters
+python tools/bench/letters.py cut|refs|render <angle>|read base <angle>|tune <spk> --runs 1|summary ; python tools/bench/spell_check.py --grid s01   # single letters
 python tools/bench/tempo.py ; python tools/bench/edges.py ; python tools/bench/vocab_cache.py data/bench/nbest.json      # tried without gain
 ```
 
@@ -1006,7 +1028,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | A reading took ~6 s on a laptop CPU | 8-bit model + face found during recording: ~3.5 s; then a search that stops when its answer is settled, the clip decoded once and the face turn measured during recording: ~2.2 s, identical text |
 | A wrong reading could only be fixed by mouthing it again or retyping it | F8 + the first letter of each word: read again with that hint (all clips 31.9% -> 11.1% words wrong; person A with F10 1.6%) |
 | Commands could only be taught by recording each 20 times and tuning | own examples: record each list item ~3 times, list mode matches against them (through the app 73% -> 93% right) |
-| No way to type a name or a single letter | F7 spelling: letter names (with their spellings: bee, see, you) or spelling words, read against your own recordings of the alphabet (single letters straight on 38% -> 60%, 45 deg 25% -> 44%) |
+| No way to type a name or a single letter | F7 spelling: letter names (with their spellings: bee, see, you) or spelling words, read against your own recordings of the alphabet (single letters straight on 38% -> 60%, 76% with a spelling model tuned on your letters; 45 deg 25% -> 44% / 60%) |
 | The model never improved after the setup | learn from daily use: well-read clips are kept and `personalize.py daily` tunes on them (person A one take 12.2% -> 10.2%) |
 | A sentence said again could come out differently each time | learned phrases: what was typed before is typed again when it fits (said again: 14.2% -> 7.1% words wrong) |
 | No hint when a reading is probably wrong | "Not sure - press F10" when the 40 best guesses disagree (3 in 4 flagged readings are wrong) |
