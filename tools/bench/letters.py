@@ -252,9 +252,18 @@ def cmd_tune(spk, per):
 
 
 # -- summary -------------------------------------------------------------------------
+_LOADED = {}
+
+
 def load(model, angle, key):
     p = os.path.join(CACHE, model, akey(angle), key + ".pt")
-    return torch.load(p) if os.path.exists(p) else None
+    if p not in _LOADED:
+        d = torch.load(p) if os.path.exists(p) else None
+        if d is not None and "enc" in d:
+            d["np"] = d["enc"].float().numpy()
+            d["key"] = p
+        _LOADED[p] = d
+    return _LOADED[p]
 
 
 def items_for(kind):
@@ -279,9 +288,16 @@ def item_scores(sc, items, how="max"):
     return np.array(out)
 
 
-def dtw(a, b):
+_DTW = {}
+
+
+def dtw(q, x):
+    """q, x: cached clips (dicts); distances memoised (several arms use the same pairs)."""
     import scoring
-    return scoring.dtw_distance(a, b)
+    k = (q["key"], x["key"])
+    if k not in _DTW:
+        _DTW[k] = scoring.dtw_distance(q["np"], x["np"])
+    return _DTW[k]
 
 
 def z(v):
@@ -313,8 +329,7 @@ def choose(arm, takes, ref, exs):
     if ref is not None:
         sc = sc - arm.magnet_w * len(takes) * ref
     if arm.examples and exs is not None:
-        qs = [t["enc"].float().numpy() for t in takes]
-        ex = [-sum(min(dtw(q, x) for x in exs[l]) for q in qs) / len(qs) if exs[l] else None for l, _ in arm.items]
+        ex = [-sum(min(dtw(q, x) for x in exs[l]) for q in takes) / len(takes) if exs[l] else None for l, _ in arm.items]
         m = np.mean([x for x in ex if x is not None])  # w (not in GRID): the average, as the app does
         sc = z(sc) + arm.ex_w * z([m if x is None else x for x in ex])
     return arm.items[int(np.argmax(sc))][0]
@@ -326,18 +341,21 @@ def cmd_summary(speakers, models=("base",), angles=ANGLES, arms=None, out_json=N
     for model in models:
         for angle in angles:
             test = [r for r in rows if r["spk"] in speakers and r["split"] == "test"]
-            if not test or load(model, angle, f"{test[0]['spk']}_{test[0]['id']}") is None:
+            first = next((r for r in test if load(model.replace("{spk}", r["spk"]), angle, f"{r['spk']}_{r['id']}") is not None), None)
+            if first is None:  # ("{spk}" in a model name: each speaker's own tuned model)
                 continue
+            have = sorted({r["spk"] for r in test if load(model.replace("{spk}", r["spk"]), angle, f"{r['spk']}_{r['id']}") is not None})
             for arm in arms or default_arms():
                 stat = {1: [0, 0], 2: [0, 0], 3: [0, 0]}
                 fails, conf = 0, {}
-                for spk in speakers:
-                    ref = magnet_ref(arm, model, spk)
-                    exs = examples_for(arm, model, spk)
+                for spk in have:
+                    m = model.replace("{spk}", spk)
+                    ref = magnet_ref(arm, m, spk)
+                    exs = examples_for(arm, m, spk)
                     by = {}
                     for r in test:
                         if r["spk"] == spk:
-                            d = load(model, angle, f"{spk}_{r['id']}")
+                            d = load(m, angle, f"{spk}_{r['id']}")
                             if d is None:
                                 continue
                             by.setdefault(r["letter"], []).append(d)
@@ -366,9 +384,9 @@ def cmd_summary(speakers, models=("base",), angles=ANGLES, arms=None, out_json=N
                                                   key=lambda x: -x[1])[:12])
                 s1, s2, s3 = (100 * stat[k][0] / max(1, stat[k][1]) for k in (1, 2, 3))
                 lo, hi = wilson(*stat[1])
-                print(f"{model:>6} {angle:>6} {arm.name:<28} one take {s1:5.1f}% [{lo:.0f}-{hi:.0f}]  "
+                print(f"{model:>9} {angle:>6} {arm.name:<30} one take {s1:5.1f}% [{lo:.0f}-{hi:.0f}]  "
                       f"2 takes {s2:5.1f}%  3 takes {s3:5.1f}%  | n={stat[1][1]} fail={fails} "
-                      f"look-alike {alike}/{errs} errors", flush=True)
+                      f"look-alike {alike}/{errs} errors" + (f" ({len(have)} speakers)" if len(have) != len(speakers) else ""), flush=True)
     if out_json:
         json.dump(res, open(out_json, "w"), indent=0)
     return res
@@ -416,7 +434,7 @@ def examples_for(arm, model, spk):
             if r["spk"] == spk and r["split"] == "setup" and len(ex[r["letter"]]) < arm.examples:
                 d = load(model, "0,0", f"{spk}_{r['id']}")
                 if d is not None and "enc" in d:
-                    ex[r["letter"]].append(d["enc"].float().numpy())
+                    ex[r["letter"]].append(d)
         _EX[k] = ex if all(ex[l] for l in LETTERS if l != "w") else None
     return _EX[k]
 
@@ -450,3 +468,12 @@ if __name__ == "__main__":
         cmd_tune(sys.argv[2], per)
     elif cmd == "summary":
         cmd_summary(speakers_arg(TEST), out_json=os.path.join("data", "bench", "letters.json"))
+
+
+def final_arms():
+    """The arms reported in the README (chosen on the dev speakers)."""
+    return [Arm("today: list + setup magnet", magnet="setup"),
+            Arm("forms + setup magnet", "forms", magnet="setup"),
+            Arm("alphabet x3 (magnet + examples)", "forms", magnet="setup+own", examples=3),
+            Arm("alphabet x10", "forms", magnet="setup+own", examples=10),
+            Arm("spelling list, alphabet x3", "forms+nato", magnet="setup+own", examples=3)]
