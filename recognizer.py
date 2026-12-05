@@ -48,8 +48,10 @@ MAGNET = 1.0          # strength of the 'magnet word' correction in list mode
 # are added after scaling: z(list score) + EXAMPLE_WEIGHT * z(example score). Person A,
 # 37 words, examples cut from other sentences (tools/bench/own_examples.py): list mode
 # 73% right -> 81% with 1 example per word, 87% with 2, 89% with 3, 94% with ~5.
+# Through the app (tools/bench/own_examples_app.py): words with examples 65% -> 91%.
 EXAMPLE_WEIGHT = 1.0
 EXAMPLES_MAX = 10     # most examples used per item (each costs a few ms per reading)
+EXAMPLES_FULL_ONLY = True  # use them only when every item has an example (see _examples)
 # Phrasebook decision with reference clips (rule "R1", tests in tools/bench/phrasebook.py):
 # pick the phrase with the best magnet-corrected score, use it if its video score
 # + PHRASE_BONUS (per take) beats the free guess's video score + LM_WEIGHT * its
@@ -351,6 +353,14 @@ class Recognizer:
                 out[i].append(encs[p].float().numpy())
         n = sum(1 for x in out if x)
         print(f"  own examples: {sum(len(x) for x in out)} recordings of {n} of the {len(out)} items")
+        if n < len(out) and EXAMPLES_FULL_ONLY:
+            # Items without examples lose against those with them: through the app (person A,
+            # 47 of 63 words with examples) the words with examples went 65% -> 91% right but
+            # those without 82% -> ~32%. So examples are used only when every item has one.
+            missing = [w for (w, _), x in zip(self.word_list, out) if not x]
+            print(f"  not used until every item has one - record these too: {', '.join(missing[:15])}"
+                  + (" ..." if len(missing) > 15 else ""))
+            return [[] for _ in out]
         return out
 
     @staticmethod
