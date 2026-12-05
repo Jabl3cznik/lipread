@@ -250,7 +250,7 @@ def tuned_path(spk, per):
     return os.path.join(OUT, "models", f"{spk}_t{per}", "model.pth")
 
 
-def cmd_tune(spk, per):
+def cmd_tune(spk, per, runs=None):
     """The speaker records each letter `per` times (setup split, straight on) and tunes
     with the app's own tuning: `tools/personalize.py auto` (word list: full strength)."""
     import subprocess
@@ -267,7 +267,8 @@ def cmd_tune(spk, per):
                 n[r["letter"]] = n.get(r["letter"], 0) + 1
                 f.write(f"{spk}_{r['id']}\t{os.path.abspath(clip_path('0,0', r))}\t{r['letter']}\n")
     t0 = time.time()
-    subprocess.run([sys.executable, "tools/personalize.py", "auto", man, out], check=True)
+    extra = ["--runs", str(runs)] if runs else []  # (the app: 3 runs averaged; 1 to save time)
+    subprocess.run([sys.executable, "tools/personalize.py", "auto", man, out] + extra, check=True)
     print(f"{spk}: tuned on {sum(n.values())} letter recordings in {(time.time() - t0) / 60:.0f} min")
 
 
@@ -488,7 +489,8 @@ if __name__ == "__main__":
         cmd_read(sys.argv[2], sys.argv[3], what, speakers_arg(SPEAKERS))
     elif cmd == "tune":
         per = int(sys.argv[sys.argv.index("--per") + 1]) if "--per" in sys.argv else 20
-        cmd_tune(sys.argv[2], per)
+        runs = int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else None
+        cmd_tune(sys.argv[2], per, runs)
     elif cmd == "summary":
         cmd_summary(speakers_arg(TEST), out_json=os.path.join("data", "bench", "letters.json"))
 
