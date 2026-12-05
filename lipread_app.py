@@ -129,13 +129,19 @@ class LiveFaces:
     """Finds the face points of each frame while the person is still recording, in a
     background thread, so the reader does not have to after the key is pressed (about
     1.5-2 s of a 6 s reading). Same detector and settings as the reader's own
-    (pipelines/detectors/mediapipe), on the same gray pixels that are written to the clip."""
+    (pipelines/detectors/mediapipe), on the same gray pixels that are written to the clip.
+    Every MESH_EVERY-th frame also gets the face mesh, which tells how far the face is
+    turned (the reader's turn check, recognizer.to_front, does the same on the clip)."""
+
+    MESH_EVERY = 5
 
     def __init__(self):
         from pipelines.detectors.mediapipe.detector import LandmarksDetector
         self.det = LandmarksDetector()
+        self.mesh = None  # made in the thread (face_turn.new_face_mesh)
         self.q = queue.Queue()
         self.found = {}
+        self.meshes = {}
         self.n = 0
         self.lock = threading.Lock()
         threading.Thread(target=self._run, daemon=True).start()
@@ -147,34 +153,50 @@ class LiveFaces:
         return self.n
 
     def _run(self):
+        import face_turn
         while True:
             key, gray = self.q.get()
+            rgb = mesh = None
             try:
                 rgb = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
                 lm = self.det.detect([rgb], self.det.full_range_detector)[0]
             except Exception:
                 lm = None
+            if key % self.MESH_EVERY == 0 and rgb is not None:
+                try:
+                    self.mesh = self.mesh or face_turn.new_face_mesh()
+                    mesh = face_turn.landmarks([gray], self.mesh)[0]
+                except Exception:
+                    mesh = None
             with self.lock:
                 self.found[key] = lm
+                if key % self.MESH_EVERY == 0:
+                    self.meshes[key] = mesh
             self.q.task_done()
 
     def take(self, keys, timeout=5.0):
-        """Face points for these frames (waits for the last ones), or None to let the
-        reader find them itself (not finished in time, or no face in any frame)."""
+        """(face points for these frames, turn angle) - waits for the last ones. Points
+        None: let the reader find them itself (not finished in time, or no face in any
+        frame); angle None: let the reader measure it."""
         end = time.time() + timeout
         while time.time() < end:
             with self.lock:
                 if all(k in self.found for k in keys):
                     break
             time.sleep(0.01)
+        import recognizer
         with self.lock:
             out = [self.found.get(k, "missing") for k in keys]
-            for k in list(self.found):
-                if k <= max(keys, default=0):
-                    del self.found[k]
+            meshes = [self.meshes[k] for k in sorted(set(keys)) if k in self.meshes]
+            last = max(keys, default=0)
+            for d in (self.found, self.meshes):
+                for k in list(d):
+                    if k <= last:
+                        del d[k]
+        yaw = recognizer.turn_angle(meshes) if meshes else None
         if any(isinstance(o, str) for o in out) or all(o is None for o in out):
-            return None
-        return out
+            return None, yaw
+        return out, yaw
 
 
 # ----------------------------------------------------------------------------
@@ -608,11 +630,13 @@ class App:
                 write_clip([frames[i][1] for i in picked], path)
                 t = time.time()
                 # face points found while recording (None: the reader finds them itself)
-                lms = self.faces.take([keys[i] for i in picked]) if self.faces and len(keys) == len(frames) else None
+                # and how far the face is turned (None: the reader measures it itself)
+                lms, yaw = (self.faces.take([keys[i] for i in picked]) if self.faces and len(keys) == len(frames)
+                            else (None, None))
                 if again and self.rec.takes:
-                    raw, from_book = self.rec.again(path, landmarks=lms)
+                    raw, from_book = self.rec.again(path, landmarks=lms, yaw=yaw)
                 else:
-                    raw, from_book = self.rec.transcribe(path, landmarks=lms)
+                    raw, from_book = self.rec.transcribe(path, landmarks=lms, yaw=yaw)
                 text = raw if from_book else self.cleanup(raw)
                 note = f"  [{self.rec.source}]" if from_book else ""
                 takes = f"  [{len(self.rec.takes)} takes]" if again else ""

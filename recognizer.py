@@ -77,6 +77,7 @@ N_ALTERNATIVES = 5
 # 30 deg (measured 14-22) and hurt when only the height was off (camera 20 deg above:
 # 30% -> 37%), so the height is never corrected and smaller turns are left alone.
 FRONT_MIN_YAW = 25.0
+YAW_SKIP_MARGIN = 3.0  # see encode_file(yaw=...)
 # How sure a one-take free reading is: the share of the 40 best guesses' probability
 # (softmax of their scores) that falls on guesses with the same words as the answer.
 # Below UNSURE the app suggests a second take (F10). Chosen on 169 webcam clips (90% of
@@ -393,9 +394,11 @@ class Recognizer:
         return out
 
     # -- reading ---------------------------------------------------------
-    def encode_file(self, path, landmarks=None):
+    def encode_file(self, path, landmarks=None, yaw=None):
         """landmarks: the face points of every frame of `path`, if the app already found
         them while recording (LiveFaces); found here otherwise.
+        yaw: how far the face was turned, if the app measured it while recording (LiveFaces):
+        clearly not turned (YAW_SKIP_MARGIN below FRONT_MIN_YAW) skips the turn check here.
         The clip is decoded once (read_frames) and the frames are shared by the turn check,
         the face finder and the mouth crop, which used to decode the file one to three times
         each (the same pixels, so the same result)."""
@@ -403,7 +406,9 @@ class Recognizer:
         tmp2 = None
         try:
             video = read_frames(path)
-            if self.frontalize:
+            if self.frontalize and yaw is not None and abs(yaw) < FRONT_MIN_YAW - YAW_SKIP_MARGIN:
+                self.last_yaw = yaw
+            elif self.frontalize:
                 path, tmp2 = self._to_front(path, video)
                 if tmp2:
                     video = read_frames(path)
@@ -627,20 +632,20 @@ class Recognizer:
         """One take. Returns (text, used_phrase_or_list_item: bool)."""
         return self.decode_takes([(enc, None)], use_phrases)
 
-    def transcribe(self, path, use_phrases=True, landmarks=None):
+    def transcribe(self, path, use_phrases=True, landmarks=None, yaw=None):
         """Start a new utterance from one video file."""
         with self.lock:
             self.takes = []
-            enc = self.encode_file(path, landmarks)
+            enc = self.encode_file(path, landmarks, yaw)
             out = self.decode_takes([(enc, None)], use_phrases)
             if not self.takes:  # list mode does not need n-best lists
                 self.takes = [(enc, None)]
             return out
 
-    def again(self, path, use_phrases=True, landmarks=None):
+    def again(self, path, use_phrases=True, landmarks=None, yaw=None):
         """Another recording of the SAME utterance: read all takes together."""
         with self.lock:
-            enc = self.encode_file(path, landmarks)
+            enc = self.encode_file(path, landmarks, yaw)
             takes = [(e, nb) for e, nb in self.takes] + [(enc, None)]
             out = self.decode_takes(takes, use_phrases)
             self.takes = takes if self.word_list else self.takes
@@ -671,6 +676,18 @@ def read_frames(path):
     return np.stack(frames) if frames else np.zeros((0, 1, 1, 3), np.uint8)
 
 
+def turn_angle(meshes):
+    """How far the face is turned (yaw, degrees, 0 = facing the camera) from face-mesh points
+    of some frames (face_turn.landmarks; None where no face), or None without any face."""
+    import numpy as np
+    import face_turn
+    lms = [m for m in meshes if m is not None]
+    if not lms:
+        return None
+    ref = face_turn.front_reference()
+    return float(face_turn.head_angles(np.median(lms, 0))[0] - face_turn.head_angles(ref)[0])
+
+
 def to_front(path, frames=None):
     """Someone facing the camera from the side (camera beside the screen): turn the face
     in the video back to the front (face_turn.py) when it is turned at least FRONT_MIN_YAW.
@@ -691,12 +708,11 @@ def to_front(path, frames=None):
                 break
             frames.append(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img)
         cap.release()
-    # quick look first (every 5th frame, ~0.3 s): most faces are not turned
-    lms = [l for l in face_turn.landmarks(frames[::5]) if l is not None]
-    if not lms:  # no face found: leave it to the normal face tracker
+    # quick look first (every 5th frame, ~0.1 s): most faces are not turned
+    yaw = turn_angle(face_turn.landmarks(frames[::5]))
+    if yaw is None:  # no face found: leave it to the normal face tracker
         return path, None, 0.0
     ref = face_turn.front_reference()
-    yaw = float(face_turn.head_angles(np.median(lms, 0))[0] - face_turn.head_angles(ref)[0])
     if abs(yaw) < FRONT_MIN_YAW:
         return path, None, yaw
     try:
