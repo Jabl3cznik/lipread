@@ -886,6 +886,58 @@ recorded alone (here they are cut from sentences, which should if anything make 
 harder), recordings from another day or light, and combining with a model tuned on the
 same words.
 
+### Single letters and spelling
+
+**Test** (`tools/bench/letters.py`): GRID full-face videos of 8 speakers (4 women, 4 men;
+the letter is word 4 of every GRID sentence, e.g. "set blue at **f** two now"), 25
+letters (GRID has no w). Each letter is cut out with 4 frames on each side, through the
+app's own pipeline (face finder, turn-back at >= 25 deg, mouth crop, `Recognizer`), and
+scored with the app's list arithmetic. Per speaker and letter, 20 recordings are "the
+person's own" (setup) and 10 are read (1,500 per arm and angle, 6 test speakers, +-2.5
+points; every choice below was made on 2 other speakers first). Angles were made with
+`face_turn.py` as in "Facing the camera from an angle". The magnet reference is the
+speaker's own other recordings (GRID speakers have no sound setup; 44 of their other
+sentences stand in for it). Limits: the letters are cut from sentences, so the
+neighbouring words bleed in (letters mouthed alone are probably easier), and side views
+are simulated.
+
+| Camera (yaw, pitch) | List as before | + letter spellings (bee, see, you...) | **+ alphabet recorded 3x** (1 / 2 / 3 takes) | alphabet recorded 10x | same-looking letters counted right (10x) |
+|---|---|---|---|---|---|
+| straight on (0, 0) | 38% | 43% | **60% / 69% / 73%** | 63% / 70% / 75% | 82% |
+| 30 deg to the side (30, 0) | 33% | 36% | **55% / 64% / 67%** | 57% / 66% / 69% | 76% |
+| 30 deg to the other side (-30, 0) | 32% | 35% | **52% / 60% / 63%** | 53% / 62% / 66% | 73% |
+| 45 deg to the side (45, 0), turned back | 25% | 29% | **44% / 52% / 55%** | 46% / 54% / 58% | 67% |
+| 20 deg above (0, 20) | 33% | 38% | **56% / 64% / 67%** | 59% / 66% / 69% | 77% |
+| 20 deg below (0, -20) | 34% | 39% | **55% / 63% / 65%** | 57% / 65% / 68% | 78% |
+
+What changed in the app (and is used by spelling, F7):
+- **Letter spellings.** A list line may now give several written forms,
+  `c = c | see | sea | charlie`; the item scores as its best form (`Recognizer._items`).
+  The reader writes "see" or "you" far more readily than a lone "c" or "u":
+  38% -> 43% straight on, at every angle.
+- **Your own recordings of the alphabet** work twice: as own examples (matched as in
+  "Your own examples") and as magnet reference. 3 recordings per letter: 43% -> 60%;
+  10: 63% (20 gave no more on the dev speakers). This is the step that matters.
+- **Spelling words** (alpha, bravo, charlie...) are in the same list (`spelling.txt`), so
+  either can be mouthed. Having them there costs plain letters 1-4 points (58.6% vs
+  60.0% straight on); delete the last form of each line to drop them.
+
+**What does not reach 100%: plain letters, at any angle.** About half of the errors
+left (287 of 552 straight on) are letters whose names look the same on the lips; the
+sound that differs is made behind the lips: bee/pee; see/dee/ee/gee/tee/zee; you/queue;
+ess/ex; ay/aitch/jay/kay; eye/why; el/en. Most common: p->b, d->c, t->c, u->q, s->x.
+Counted as right when only a same-looking letter was chosen, the reader is at 82%
+straight on (67% at 45 deg): even a perfect lip reader would not tell p from b. More
+takes help less than for words (60% -> 73% with three).
+
+**Spelling words are the way to 100%.** "papa" and "bravo", "delta" and "tango" look
+different on the lips. GRID has no spelling words, so how well they read could not be
+measured here. Record them (Use, step 7: `word_prompts.py spelling.txt --times 3 --last`)
+and check how well they read for **you** with
+`python tools/bench/spell_check.py` (each recording read as a new take, your other
+recordings as examples; per letter and per prompt). On GRID letters this tool gives
+exactly the numbers above (s01: 122/250 both ways).
+
 ### Tried in this round without gain
 
 | Idea | Result |
@@ -896,6 +948,10 @@ same words.
 | Bonus for words the person typed before (personal vocabulary), `tools/bench/vocab_cache.py` | uncorrected text: 31.9% -> 32.0-38.7% (worse); even perfectly corrected text 31.4% at best (noise) |
 | Low-rank tuning of the setup (LoRA, rank 8 / 32 on the last 3 visual blocks) instead of full tuning, `tools/bench/lora_test.py` (`personalize.py --lora`) | person A one take 12.2% -> 10.6% / 10.2%, F10 3.9% -> 4.7% / 3.9%, but list words 69% (F10 84%) -> 66% (75%) / 68% (79%); person B one take 23.4% -> 27.4% (rank 32; untuned 25.0%) - not built in |
 | Conversation-style language model: the built-in one tuned on 302k sentences from everyday chats (DailyDialog, BlendedSkillTalk, EmpatheticDialogues; our 11 test sentences that appear in them removed), 4000 steps, `tools/bench/convo_lm.py` + `tools/tune_lm.py` | it learned the style (chat-text perplexity 58 -> 35) but readings did not improve: 238 clips 31.9% -> 31.9% (weight and mix chosen on the other person), tuned person A 10.2% -> 10.6%, tuned person B 21.8% -> 20.2% (23 clips: one or two words) |
+| Letters: an item's forms combined (log-sum-exp) instead of the best form | dev speakers 64.4% -> 65.2%, within noise; best form kept (simpler) |
+| Letters: magnet weight 0.5 / 1.5 instead of 1.0 | dev 64.4% -> 62.2% / 61.8% |
+| Letters: the alphabet recorded at the angle the camera will be at (examples and magnet) | 30 deg 54.9% -> 54.3%, 45 deg 44.4% -> 44.9% |
+| Letters without own recordings: a magnet reference from other people's letters | dev 46.4% -> 54.8% (setup magnet -> others' letters), but recording the alphabet 3 times gives 64.4%; tied to the model's version, not built in |
 
 ### Re-running the tests
 
@@ -919,6 +975,7 @@ LIPREAD_FAST=0 python tools/bench/fast_check.py run base ; python tools/bench/fa
 python tools/bench/fast_check.py files ; python tools/bench/live_turn_check.py ; python tools/bench/worker_check.py   # decode once, live turn angle, app worker
 python tools/bench/auto_phrasebook.py data/bench/pb_auto.npz data/bench/nbest.json ; python tools/bench/learned_check.py  # learned phrases
 python tools/bench/initials.py ; python tools/bench/initials.py --takes                     # first letters
+python tools/bench/letters.py cut|refs|render <angle>|read base <angle>|summary ; python tools/bench/spell_check.py --grid s01   # single letters
 python tools/bench/tempo.py ; python tools/bench/edges.py ; python tools/bench/vocab_cache.py data/bench/nbest.json      # tried without gain
 ```
 
@@ -942,6 +999,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | A reading took ~6 s on a laptop CPU | 8-bit model + face found during recording: ~3.5 s; then a search that stops when its answer is settled, the clip decoded once and the face turn measured during recording: ~2.2 s, identical text |
 | A wrong reading could only be fixed by mouthing it again or retyping it | F8 + the first letter of each word: read again with that hint (all clips 31.9% -> 11.1% words wrong; person A with F10 1.6%) |
 | Commands could only be taught by recording each 20 times and tuning | own examples: record each list item ~3 times, list mode matches against them (through the app 73% -> 93% right) |
+| No way to type a name or a single letter | F7 spelling: letter names (with their spellings: bee, see, you) or spelling words, read against your own recordings of the alphabet (single letters straight on 38% -> 60%, 45 deg 25% -> 44%) |
 | The model never improved after the setup | learn from daily use: well-read clips are kept and `personalize.py daily` tunes on them (person A one take 12.2% -> 10.2%) |
 | A sentence said again could come out differently each time | learned phrases: what was typed before is typed again when it fits (said again: 14.2% -> 7.1% words wrong) |
 | No hint when a reading is probably wrong | "Not sure - press F10" when the 40 best guesses disagree (3 in 4 flagged readings are wrong) |
