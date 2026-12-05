@@ -4,6 +4,7 @@
   python tools/bench/context_test.py topics [--model M]   # a topic per sentence (zero-shot)
   python tools/bench/context_test.py score --ctx NAME [--model M] [--int8]
   python tools/bench/context_test.py eval [--model M] [--int8]
+  python tools/bench/context_test.py eval2 [--model M]    # two takes (F10), person A
 
 Data: the 40 best guesses of the 238 webcam clips (data/bench/nbest_webcam_base.json; p1+p2 =
 person A, p3 = person B). Each guess is scored by context.Scorer (the app's own code) as the
@@ -295,9 +296,56 @@ def cmd_eval(model, int8):
         print(line + f"  | {fixed} clips better / {broke} worse | w,c {w} | {secs:.2f} s/clip")
 
 
+def cmd_eval2(model, int8, names=("none", "partner", "topic", "all", "partner_wrong", "topic_wrong")):
+    """Two takes (F10): person A said each of 23 sentences in both sessions (p1, p2). The app
+    reads them together (decoder + CTC on every take, the language model once) and here adds
+    w * text model + c * words, w and c as fitted on person B for one take."""
+    import torch
+    torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
+    from lib import Models
+    m = Models(beam=1)
+    d, ids = clips()
+    ctx = json.load(open(CTX))
+    groups = defaultdict(list)
+    for c in ids:
+        if c[:2] in ("p1", "p2"):
+            groups[" ".join(norm(d[c]["ref"]))].append(c)
+    groups = {k: v for k, v in groups.items() if len(v) == 2}
+    sc = C.Scorer(model, int8=int8)
+    one = {}
+    for name in names:  # the one-take weights fitted without person A
+        path = os.path.join(OUT, f"{tag(model, int8)}_{name}.json")
+        if os.path.exists(path):
+            one[name] = held_out(load_rows(d, ids, json.load(open(path))))[1]["A"]
+    res = {n: [0, 0] for n in ["beam"] + list(one)}
+    for ref, (a, b) in sorted(groups.items()):
+        encs = [torch.load(f"data/cache/base/{c}.pt")["enc"] for c in (a, b)]
+        cands = list(dict.fromkeys(h["text"] for c in (a, b) for h in d[c]["nbest"][:40]))
+        toks = [m.tok(t) or [1] for t in cands]
+        vis = np.zeros(len(cands))
+        for e in encs:
+            s = m.score(e, toks, parts=("decoder", "ctc"))
+            vis += 0.9 * np.array(s["decoder"]) + 0.1 * np.array(s["ctc"])
+        lm = np.array(m.score(torch.zeros(1, 1, 768), toks, parts=("lm",))["lm"])
+        base = vis + 0.3 * lm
+        E = np.array([edit_distance(norm(d[a]["ref"]), norm(t)) for t in cands])
+        nw = np.array([len(t.split()) for t in cands])
+        N = len(norm(d[a]["ref"]))
+        res["beam"][0] += E[int(np.argmax(base))]
+        res["beam"][1] += N
+        for name, (w, cc) in one.items():
+            lines, topic = lines_for(ctx[b], name)
+            llm = np.array(sc.score(C.make_prompt(lines, topic), cands))
+            res[name][0] += E[int(np.argmax(base + w * llm + cc * nw))]
+            res[name][1] += N
+    print(f"two takes, person A, {len(groups)} sentences")
+    for k, (e, n) in res.items():
+        print(f"  {k:<16} WER {100 * e / n:5.1f}%  ({e}/{n})")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["contexts", "topics", "score", "eval"])
+    ap.add_argument("cmd", choices=["contexts", "topics", "score", "eval", "eval2"])
     ap.add_argument("--ctx", default="none")
     ap.add_argument("--model", default="Qwen/Qwen2.5-0.5B")
     ap.add_argument("--int8", action="store_true")
@@ -309,5 +357,7 @@ if __name__ == "__main__":
     elif a.cmd == "score":
         for name in a.ctx.split(","):
             cmd_score(name, a.model, a.int8)
+    elif a.cmd == "eval2":
+        cmd_eval2(a.model, a.int8)
     else:
         cmd_eval(a.model, a.int8)
