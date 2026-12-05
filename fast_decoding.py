@@ -3,9 +3,10 @@
 1. Decoder cross-attention: every search step the decoder looked at the video encoding
    through `linear_k(memory)` / `linear_v(memory)`, for each of the 40 hypotheses -
    40 identical copies (the encoding is expanded, not copied), recomputed at every step.
-   Here they are computed once per reading and shared. The maths is the same; only
-   floating-point rounding can differ (int8 layers quantize one scale per tensor, which
-   is the same for one copy as for 40).
+   Here they are computed once per reading and shared. The rest of the attention keeps
+   the original operations in their original order, so the result is bit-identical (the
+   8-bit layers after it pick their scale from the whole batch and would amplify any
+   rounding difference; checked: 69/69 identical 40-best lists, tools/bench/fast_check.py).
 
 2. Exact early stop: every score in the search (decoder and language-model
    log-probabilities, the CTC prefix probability, the F8 letters mask) only goes down
