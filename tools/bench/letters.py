@@ -141,6 +141,25 @@ def cmd_refs():
         print(spk, len(os.listdir(odir)))
 
 
+def setup_per():
+    return int(sys.argv[sys.argv.index("--setup-per") + 1]) if "--setup-per" in sys.argv else None
+
+
+def first_setup(rows, per):
+    """Only the first `per` setup recordings of each letter per speaker (test rows kept)."""
+    if per is None:
+        return rows
+    n, out = {}, []
+    for r in rows:
+        if r["split"] == "setup":
+            k = (r["spk"], r["letter"])
+            if n.get(k, 0) >= per:
+                continue
+            n[k] = n.get(k, 0) + 1
+        out.append(r)
+    return out
+
+
 # -- render --------------------------------------------------------------------------
 def clip_path(angle, r):
     return os.path.join(OUT, akey(angle), r["spk"], r["id"] + ".mp4")
@@ -153,6 +172,7 @@ def cmd_render(angle, with_setup, speakers):
     from recognizer import read_frames
     y, p = (float(x) for x in angle.split(","))
     rows = [r for r in index() if r["spk"] in speakers and (r["split"] == "test" or (with_setup and r["split"] == "setup"))]
+    rows = first_setup(rows, setup_per())
     fails, t0 = 0, time.time()
     for k, r in enumerate(rows):
         out = clip_path(angle, r)
@@ -195,8 +215,8 @@ def cmd_read(model, angle, what, speakers):
                 for f in sorted(os.listdir(os.path.join(OUT, "refs", s)))]
     else:
         split = "setup" if what == "setup" else "test"
-        jobs = [(clip_path(angle, r), f"{r['spk']}_{r['id']}") for r in index()
-                if r["spk"] in speakers and r["split"] == split]
+        rows = first_setup([r for r in index() if r["spk"] in speakers and r["split"] == split], setup_per())
+        jobs = [(clip_path(angle, r), f"{r['spk']}_{r['id']}") for r in rows]
     cdir = os.path.join(CACHE, model_tag(model), akey(angle))
     os.makedirs(cdir, exist_ok=True)
     t0, n = time.time(), 0
@@ -318,7 +338,9 @@ def wilson(k, n):
 class Arm:
     """One way of choosing the letter: items, form pooling, magnet reference, examples."""
 
-    def __init__(self, name, items="plain", how="max", magnet=None, magnet_w=1.0, examples=0, ex_w=1.0):
+    def __init__(self, name, items="plain", how="max", magnet=None, magnet_w=1.0, examples=0, ex_w=1.0,
+                 same_angle=False):
+        self.same_angle = same_angle  # the person's letter recordings made at the test angle
         self.name, self.items, self.how = name, items_for(items), how
         self.magnet, self.magnet_w, self.examples, self.ex_w = magnet, magnet_w, examples, ex_w
 
@@ -350,8 +372,9 @@ def cmd_summary(speakers, models=("base",), angles=ANGLES, arms=None, out_json=N
                 fails, conf = 0, {}
                 for spk in have:
                     m = model.replace("{spk}", spk)
-                    ref = magnet_ref(arm, m, spk)
-                    exs = examples_for(arm, m, spk)
+                    rec_angle = angle if arm.same_angle else "0,0"
+                    ref = magnet_ref(arm, m, spk, rec_angle)
+                    exs = examples_for(arm, m, spk, rec_angle)
                     by = {}
                     for r in test:
                         if r["spk"] == spk:
@@ -395,13 +418,13 @@ def cmd_summary(speakers, models=("base",), angles=ANGLES, arms=None, out_json=N
 _REF, _EX = {}, {}
 
 
-def magnet_ref(arm, model, spk):
+def magnet_ref(arm, model, spk, rec_angle="0,0"):
     """'setup': the speaker's 44 stand-in setup sentences (as the app's magnet);
     'prior': other people's letter clips (the dev speakers' setup split; for a dev speaker
     the other dev speaker's)."""
     if arm.magnet is None:
         return None
-    k = (arm.magnet, model, spk, id(arm.items), arm.how, arm.examples)
+    k = (arm.magnet, model, spk, id(arm.items), arm.how, arm.examples, rec_angle)
     if k not in _REF:
         if arm.magnet in ("setup", "setup+own"):
             ds = [load(model, "0,0", f"refs_{spk}_{f[:-4]}") for f in sorted(os.listdir(os.path.join(OUT, "refs", spk)))]
@@ -412,7 +435,7 @@ def magnet_ref(arm, model, spk):
             for r in index():
                 if r["spk"] == spk and r["split"] == "setup" and n.get(r["letter"], 0) < max(arm.examples, 3):
                     n[r["letter"]] = n.get(r["letter"], 0) + 1
-                    ds.append(load(model, "0,0", f"{spk}_{r['id']}"))
+                    ds.append(load(model, rec_angle, f"{spk}_{r['id']}"))
         if arm.magnet in ("setup", "own", "setup+own"):
             pass
         else:
@@ -423,16 +446,16 @@ def magnet_ref(arm, model, spk):
     return _REF[k]
 
 
-def examples_for(arm, model, spk):
+def examples_for(arm, model, spk, rec_angle="0,0"):
     """The first `arm.examples` setup recordings of each letter (recorded straight on)."""
     if not arm.examples:
         return None
-    k = (model, spk, arm.examples)
+    k = (model, spk, arm.examples, rec_angle)
     if k not in _EX:
         ex = {l: [] for l in LETTERS}
         for r in index():
             if r["spk"] == spk and r["split"] == "setup" and len(ex[r["letter"]]) < arm.examples:
-                d = load(model, "0,0", f"{spk}_{r['id']}")
+                d = load(model, rec_angle, f"{spk}_{r['id']}")
                 if d is not None and "enc" in d:
                     ex[r["letter"]].append(d)
         _EX[k] = ex if all(ex[l] for l in LETTERS if l != "w") else None
