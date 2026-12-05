@@ -63,7 +63,9 @@ NATO = {"a": "alpha|alfa", "b": "bravo", "c": "charlie", "d": "delta", "e": "ech
         "s": "sierra", "t": "tango", "u": "uniform", "v": "victor", "w": "whiskey", "x": "x-ray|xray",
         "y": "yankee", "z": "zulu"}
 ALL_FORMS = list(dict.fromkeys(f for d in (FORMS, NATO) for l in LETTERS for f in d[l].split("|")))
-LOOK_ALIKE = [set("bpm"), set("dtn"), set("cz"), set("fv"), set("lns"), set("gj"), set("kq")]
+# Letter NAMES that look the same on the lips (the sound that differs is made behind the
+# lips): bee/pee; see/dee/ee/gee/tee/zee; you/queue; ess/ex; ay/aitch/jay/kay; eye/why; el/en
+LOOK_ALIKE = [set("bp"), set("cdegtz"), set("qu"), set("sx"), set("ahjk"), set("iy"), set("ln")]
 ANGLES = ["0,0", "30,0", "-30,0", "45,0", "0,20", "0,-20"]
 
 
