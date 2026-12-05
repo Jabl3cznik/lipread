@@ -169,8 +169,17 @@ hides it, `--report` remakes the report.
 
 ## Tuning for a word list
 
-For list mode (`--list`: commands, names, single words), tune on the list words
-themselves. This doubled single-word accuracy in our tests (41% -> 87%).
+**Quick way: your own examples, no tuning.** Record every item of the list about 3
+times (steps 1-2 below with `--times 3`, a few minutes) and just run
+`START.bat --list words.txt`. List mode then also compares each new clip with your
+own recordings of each item (person A, 35 words, through the app: 73% -> 93% right;
+see "Your own examples"). They are used only once every item of the list has at least
+one recording; until then the app names the items still missing. The setup's single
+words count as examples too.
+
+**Most thorough: tune on the list words** themselves. This doubled single-word accuracy
+in our tests (41% -> 87%). (Own examples on top of a model tuned on the same
+recordings were not tested.)
 
 1. Make a recording script with every word 20 times, shuffled (8 times also works,
    but look-alike words gain a lot from more: letters 57% at 8, 66% at ~22):
@@ -802,6 +811,33 @@ mistakes: F10 3.9% -> 5.5%). The gain is modest (one take: about 5 words fewer w
 the 46 test clips) and was measured on one person. The app now keeps such clips (and the
 ones fixed with F10 or F8) and `tools\personalize.py daily <name>` tunes on them (Use, step 8).
 
+### Your own examples (commands, single words)
+
+Idea from LipLearner (2023): let people teach the reader their own commands by recording
+them, and match new clips against those recordings. Test
+(`tools/bench/own_examples.py`, `own_examples_app.py`): person A's 254 recordings of 63
+list words, cut from their test sentences; setup-tuned profile, list mode. The examples
+always come from **other** sentences than the clip being read (another take of the same
+sentence shares the neighbouring words at the clip edges and made matching look far too
+easy: 95%). Matching = distance between the model's encoder outputs, time-warped (DTW),
+added to the list-mode score after scaling.
+
+| 37 words recorded in 2+ sentences, 202 clips | Right |
+|---|---|
+| List mode (as before) | 73% |
+| + 1 own example per word | 81% |
+| + 2 examples | 87% |
+| + 3 examples | 89% |
+| + all (about 5 per word) | 94% |
+| **Through the app**, 35 words, examples from one half of the sentences, the other half read (~3 per word) | **73% -> 93%** |
+
+When only some list items have examples, the others lose out: through the app with 47
+of 63 words covered, words with examples went 65% -> 91% but the rest 82% -> ~32%. So
+the app uses examples only when every item has at least one. Not tested: examples
+recorded alone (here they are cut from sentences, which should if anything make matching
+harder), recordings from another day or light, and combining with a model tuned on the
+same words.
+
 ### Tried in this round without gain
 
 | Idea | Result |
@@ -820,6 +856,7 @@ python tools/bench/prepare.py data/bench/webcam.tsv data/cache/base      # mouth
 python tools/bench/decode.py data/cache/base all data/bench/nbest.json    # n-best lists
 python tools/bench/sentences.py report data/bench/nbest.json              # WER, oracle, error types
 bash tools/bench/daily_learn.sh                                          # learning from daily use
+python tools/bench/own_examples.py; python tools/bench/own_examples_app.py --both   # own examples
 python tools/bench/fusion.py data/cache/base data/bench/nbest.json        # several takes
 python tools/bench/phrasebook.py matrix ... ; python tools/bench/phrasebook.py eval ...
 python tools/bench/listmode.py scores ... ; python tools/bench/grid_words.py scores ...
@@ -854,6 +891,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | Setup recordings only made a text report | sound library: picture + fingerprint of every sound per person, look-alike words named in `--list`, visual-only tuning of the setup, 3 runs averaged, blended 70/30 with the original (through the app: two takes 5.5% -> 4.7%, list words 65% -> 69%) |
 | A reading took ~6 s on a laptop CPU | 8-bit model + face found during recording: ~3.5 s, same accuracy |
 | A wrong reading could only be fixed by mouthing it again or retyping it | F8 + the first letter of each word: read again with that hint (all clips 31.9% -> 11.1% words wrong; person A with F10 1.6%) |
+| Commands could only be taught by recording each 20 times and tuning | own examples: record each list item ~3 times, list mode matches against them (through the app 73% -> 93% right) |
 | The model never improved after the setup | learn from daily use: well-read clips are kept and `personalize.py daily` tunes on them (person A one take 12.2% -> 10.2%) |
 | A sentence said again could come out differently each time | learned phrases: what was typed before is typed again when it fits (said again: 14.2% -> 7.1% words wrong) |
 | No hint when a reading is probably wrong | "Not sure - press F10" when the 40 best guesses disagree (3 in 4 flagged readings are wrong) |
