@@ -332,7 +332,7 @@ def make_recognizer(args, phrases=True):
     if phrases and not args.list and getattr(args, "spell_key", "") and os.path.exists(spell):
         os.makedirs(prof, exist_ok=True)
         # a model tuned on the person's own alphabet recordings, for spelling only (README,
-        # "Single letters and spelling"): letters 65% -> 76% right; dictation keeps its model
+        # "Single letters and spelling"): letters 62% -> 76% right; dictation keeps its model
         sw = getattr(args, "spell_weights", None) or os.path.join(prof, "spell_model.pth")
         if os.path.exists(sw):
             print(f"Spelling with its own model: {sw}")
