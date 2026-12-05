@@ -710,7 +710,41 @@ model) 4-8 s. Two changes, both with no measurable loss:
   15.6% words wrong with the face found in the written clip, 15.9% found during
   recording (11 clips read differently, in both directions); 1.1 s less per reading.
 
-Together a reading now takes about **3.5 s** after the key press (F10 about 5 s), from 6 s and 8.4 s.
+Together a reading took about **3.5 s** after the key press (F10 about 5 s), from 6 s and 8.4 s.
+
+**Faster again, identical results.** Three more changes that do the same arithmetic in
+less time, so the text typed does not change:
+
+* **The search stops as soon as its answer is settled** (`fast_decoding.py`). Every
+  score in the search only goes down as a guess grows (the length bonus is 0), so once
+  40 guesses have ended and the 40th best of them beats the best one still running,
+  nothing can change the 40 best any more. The search also no longer recomputes, at
+  every step and for each of the 40 guesses, the same view of the video (the decoder's
+  keys and values of the video encoding): they are computed once per reading.
+  `LIPREAD_FAST=0` turns both off.
+* **The clip is decoded once** (`recognizer.read_frames`): the turn check, the face
+  finder and the mouth crop each used to decode the clip file again (with OpenCV and
+  twice with torchvision). The pixels are the same, so the encodings are bit-identical.
+* **The face turn is measured while you are mouthing** (`LiveFaces`, face mesh on every
+  5th frame): the reader skips its own turn check (about 0.1 s) when the face is clearly
+  not turned (under 22 deg, 3 deg below the 25 deg threshold). Unlike the other two this
+  is measured on slightly different pixels (the frames before they are written to the
+  clip), so it was checked on 299 clips, including faces turned 30 and 45 deg
+  (`tools/bench/live_turn_check.py`): the angle differed by 0.12 deg on average and
+  1.56 deg at most, and no turn decision changed.
+
+| Check | Before | After | Same result? |
+|---|---|---|---|
+| Search only, 69 test clips (`fast_check.py run` / `compare`): one take / F10 | 2.49 s / 3.40 s | **1.31 s / 1.74 s** | 69/69 texts and 40-best lists identical (A 11.0%, B 25.8%, F10 4.7%) |
+| Clip file to encoding, 69 clips (`fast_check.py files`): face points given / not | 1.40 s / 2.92 s | **1.17 s / 1.92 s** | 138/138 encodings bit-identical |
+| F8 first letters, 40 clips | 2.30 s | **1.10 s** | 40/40 lists of 40 best identical |
+| Whole app, person A setup-tuned (`angle_library.py read A 0,0 straight`): one take, F10, 63 list words with F10 | 953 s | **479 s** | 46/46 sentence and 254/254 word readings identical: 12.2%, 3.9%, 69% (F10 84%) |
+| Own examples in list mode (`own_examples_app.py --both`) | 73% -> 93% | 73% -> 93% | same |
+| App worker, key press to typed text, 10 sentences facing the camera (`worker_check.py`) | 3.8 s | **2.2 s** | same text typed |
+| same, face turned 45 deg (turned back to the front) | 5.8 s | 5.8 s | the re-render of the face dominates; unchanged |
+
+So a reading now takes about **2.2 s** after the key press (from 3.8 s on the same
+clips; 1280x720 test videos, a 640x480 webcam is a little quicker).
 
 **Unsure readings.** How sure the lip reader is shows in its own 40 best guesses: if
 most of their probability (softmax of the scores) is on guesses with the same words as
@@ -867,6 +901,8 @@ python tools/bench/angle_sweep.py data/bench/angles.json "0,0 30,0 45,0 0,-20" [
 python tools/bench/front_gate.py ; python tools/bench/check_calib.py <ids>              # turn-back gate, live check
 tools/bench/angle_library.sh ; python tools/bench/angle_library.py summary data/bench/angle_library.json  # angles after the setup
 python tools/bench/speed.py base q8all beam20 ; python tools/bench/live_faces_check.py   # speed
+LIPREAD_FAST=0 python tools/bench/fast_check.py run base ; python tools/bench/fast_check.py run fast ; python tools/bench/fast_check.py compare base fast   # faster search
+python tools/bench/fast_check.py files ; python tools/bench/live_turn_check.py ; python tools/bench/worker_check.py   # decode once, live turn angle, app worker
 python tools/bench/auto_phrasebook.py data/bench/pb_auto.npz data/bench/nbest.json ; python tools/bench/learned_check.py  # learned phrases
 python tools/bench/initials.py ; python tools/bench/initials.py --takes                     # first letters
 python tools/bench/tempo.py ; python tools/bench/edges.py ; python tools/bench/vocab_cache.py data/bench/nbest.json      # tried without gain
@@ -889,7 +925,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | (this repo) `pipelines/data/` was missing from git because `.gitignore` had `data/` | restored; the ignore rule is now `/data/` |
 | Tuning only on sentences; single words gained little (41% -> 51%) | `tools/word_prompts.py` + tuning on the list words: 41% -> 87% (letters 37% -> 66%, 78% with F10) |
 | Setup recordings only made a text report | sound library: picture + fingerprint of every sound per person, look-alike words named in `--list`, visual-only tuning of the setup, 3 runs averaged, blended 70/30 with the original (through the app: two takes 5.5% -> 4.7%, list words 65% -> 69%) |
-| A reading took ~6 s on a laptop CPU | 8-bit model + face found during recording: ~3.5 s, same accuracy |
+| A reading took ~6 s on a laptop CPU | 8-bit model + face found during recording: ~3.5 s; then a search that stops when its answer is settled, the clip decoded once and the face turn measured during recording: ~2.2 s, identical text |
 | A wrong reading could only be fixed by mouthing it again or retyping it | F8 + the first letter of each word: read again with that hint (all clips 31.9% -> 11.1% words wrong; person A with F10 1.6%) |
 | Commands could only be taught by recording each 20 times and tuning | own examples: record each list item ~3 times, list mode matches against them (through the app 73% -> 93% right) |
 | The model never improved after the setup | learn from daily use: well-read clips are kept and `personalize.py daily` tunes on them (person A one take 12.2% -> 10.2%) |
