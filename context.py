@@ -19,8 +19,11 @@ import time
 
 OWN, PARTNER = "Me", "Other person"
 # the app's defaults (chosen with tools/bench/context_test.py; README, "Context: what was said before")
-MODEL = "Qwen/Qwen2.5-0.5B"
-WEIGHT, WORDS, ALWAYS = 0.0, 0.0, False  # (set from the test results)
+MODEL = "Qwen/Qwen2.5-1.5B"
+INT8 = False                # 8-bit Linear layers (--context-int8)
+WEIGHT, WORDS = 0.0, 0.0    # total = beam score + WEIGHT * log P(guess | prompt) + WORDS * words
+TOP = 10                    # re-rank only the reader's best TOP guesses
+USE_OWN, USE_TOPIC = True, True  # put your last sentences / --topic in the prompt
 
 
 def sentence(t):
@@ -49,8 +52,8 @@ def make_prompt(lines, topic=None):
 class Context:
     """Recent lines (yours and the other person's) and an optional topic; old lines expire."""
 
-    def __init__(self, topic=None, max_lines=6, max_age=180.0):
-        self.topic, self.max_lines, self.max_age = topic, max_lines, max_age
+    def __init__(self, topic=None, max_lines=6, max_age=180.0, own=True):
+        self.topic, self.max_lines, self.max_age, self.own = topic, max_lines, max_age, own
         self.lines = []  # [(who, text, time)]
         self.lock = threading.Lock()
 
@@ -78,7 +81,7 @@ class Context:
         return not self.topic and not self.recent(now)
 
     def prompt(self, now=None):
-        return make_prompt(self.recent(now), self.topic)
+        return make_prompt([(w, t) for w, t in self.recent(now) if self.own or w != OWN], self.topic)
 
     def last_partner(self, now=None):
         said = [t for w, t in self.recent(now) if w == PARTNER]

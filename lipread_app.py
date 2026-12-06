@@ -437,18 +437,27 @@ class Cleanup:
             return tidy(raw)
 
 
+CONTEXT_WITHOUT_LISTEN = False  # (tools/bench/worker_check.py --context feeds the other person's lines itself)
+
+
 def setup_context(args, rec):
-    """What was said before (your sentences, --topic, --listen: the other person) re-ranks the
-    lip reader's free guesses (context.py). Returns (Context or None, Listener or None)."""
+    """--listen: what the other person says (microphone, local Whisper) re-ranks the lip
+    reader's best free guesses with a local text model, together with your last sentences and
+    --topic (context.py). Without --listen nothing is loaded: your own sentences and the topic
+    alone gave no gain (README, "Context: what was said before"). Returns (Context, Listener)."""
     if args.list or args.record or getattr(args, "no_context", False):
         return None, None
+    if not args.listen and not CONTEXT_WITHOUT_LISTEN:
+        if getattr(args, "topic", None):
+            print("--topic is used only together with --listen (alone it did not help pick the words).")
+        return None, None
     import context as CX
-    ctx = CX.Context(topic=getattr(args, "topic", None))
-    scorer = CX.Scorer(args.context_model or CX.MODEL, int8=getattr(args, "context_int8", False), background=True)
-    rec.set_context(ctx, scorer, CX.WEIGHT, CX.WORDS, always=CX.ALWAYS)
-    print(f"Context: your last sentences{', the topic ' + repr(ctx.topic) if ctx.topic else ''}"
-          f"{' and what the other person says' if args.listen else ''} help pick the words "
-          f"({args.context_model or CX.MODEL}, loading in the background)")
+    ctx = CX.Context(topic=getattr(args, "topic", None) if CX.USE_TOPIC else None,
+                     own=CX.USE_OWN)
+    model = args.context_model or CX.MODEL
+    scorer = CX.Scorer(model, int8=getattr(args, "context_int8", False) or CX.INT8, background=True)
+    rec.set_context(ctx, scorer, CX.WEIGHT, CX.WORDS, top=CX.TOP)
+    print(f"Context: what the other person says helps pick your words ({model}, loading in the background)")
     listener = None
     if args.listen:
         import listen
@@ -904,7 +913,7 @@ def main():
                     help='what the conversation is about, e.g. "at the doctor": helps pick the words')
     ap.add_argument("--listen", action="store_true",
                     help="write down what the other person says (microphone, local Whisper; never saved) "
-                         "and use it to pick your words. Needs: pip install faster-whisper sounddevice")
+                         "and use it to pick your words. Needs: pip install -r requirements-listen.txt")
     ap.add_argument("--listen-model", default="base.en",
                     help="Whisper model for --listen: tiny.en (fastest), base.en (default), small.en (best)")
     ap.add_argument("--no-context", action="store_true",

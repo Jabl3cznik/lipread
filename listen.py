@@ -7,7 +7,7 @@ mouthing is silent, so what the microphone hears is the other person (or the roo
     l = Listener(lambda text: print("THEY:", text))
     l.start()           # background threads; l.stop() to end
 
-Needs:  pip install faster-whisper sounddevice   (the model, ~150 MB, downloads once)
+Needs:  pip install -r requirements-listen.txt   (the Whisper model, ~150 MB, downloads once)
 """
 import queue
 import threading
@@ -19,8 +19,8 @@ RATE = 16000
 
 
 def install_hint():
-    return ("--listen needs two extra packages: .venv\\Scripts\\python.exe -m pip install "
-            "faster-whisper sounddevice")
+    return ("--listen needs extra packages: .venv\\Scripts\\python.exe -m pip install -r "
+            "requirements-listen.txt")
 
 
 class Listener:

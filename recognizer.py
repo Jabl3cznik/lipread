@@ -144,7 +144,7 @@ class Recognizer:
         self.word_list, self.word_ref, self.word_examples = [], None, []
         self.spelling, self.spell_takes, self.spell_reader = None, [], None
         self.context = self.ctx_scorer = None  # set_context: what was said before (context.py)
-        self.ctx_weight, self.ctx_words, self.ctx_always = 0.0, 0.0, False
+        self.ctx_weight, self.ctx_words, self.ctx_top, self.ctx_need_partner = 0.0, 0.0, 10, True
         if word_list:
             self.load_word_list(word_list, reference_clips, examples)
         self.learned, self.learned_ref, self.learned_path = [], {}, None
@@ -618,25 +618,37 @@ class Recognizer:
             tot = [v + LM_WEIGHT * l for v, l in zip(vis, lm)]  # as _free() for several takes
             return cands[max(range(len(cands)), key=tot.__getitem__)]
 
-    def set_context(self, context, scorer, weight, words=0.0, always=False):
-        """Re-rank free guesses by how well they follow what was said before: + weight *
-        log P(guess | context) + words * number of words (context.Context / context.Scorer).
-        always: also with no context yet (the text model alone)."""
+    def set_context(self, context, scorer, weight, words=0.0, top=10, need_partner=True):
+        """Re-rank the best `top` free guesses by how well they follow what was said before:
+        + weight * log P(guess | context) + words * number of words (context.Context /
+        context.Scorer). need_partner: only once the other person has said something (your own
+        sentences and the topic alone gave no gain; README, "Context: what was said before")."""
         self.context, self.ctx_scorer = context, scorer
-        self.ctx_weight, self.ctx_words, self.ctx_always = weight, words, always
+        self.ctx_weight, self.ctx_words, self.ctx_top, self.ctx_need_partner = weight, words, top, need_partner
 
-    def _context_scores(self, cands):
-        """weight * text-model score + words bonus for each guess, or None (no context, model
-        still loading, or switched off)."""
+    def _context_rerank(self, cands, tot):
+        """cands sorted best first with totals tot -> cands with the best `top` re-ranked by the
+        context (unchanged when there is no context, the model is still loading, or it is off)."""
         ctx, sc = self.context, self.ctx_scorer
-        if ctx is None or sc is None or not self.ctx_weight or not sc.ready or (ctx.empty() and not self.ctx_always):
-            return None
+        if ctx is None or sc is None or not self.ctx_weight or not sc.ready:
+            return cands
+        if self.ctx_need_partner and ctx.last_partner() is None:
+            return cands
+        first = {}
+        for i, c in enumerate(cands):  # the best `top` distinct texts
+            if c not in first and len(first) < self.ctx_top:
+                first[c] = i
+        head, tot = list(first), [tot[i] for i in first.values()]
+        rest = [c for c in cands if c not in first]
         try:
-            lp = sc.score(ctx.prompt(), cands)
+            lp = sc.score(ctx.prompt(), head)
         except Exception as e:  # never lose a reading over the context
             print(f"  (context not used: {e})")
-            return None
-        return None if lp is None else [self.ctx_weight * l + self.ctx_words * len(c.split()) for l, c in zip(lp, cands)]
+            return cands
+        if lp is None:
+            return cands
+        new = [t + self.ctx_weight * l + self.ctx_words * len(c.split()) for t, l, c in zip(tot, lp, head)]
+        return [head[i] for i in sorted(range(len(head)), key=lambda i: -new[i])] + rest
 
     def _free(self, takes):
         """Best free guess over all takes: (text, video score, alternatives)."""
@@ -644,10 +656,7 @@ class Recognizer:
             ranked = sorted(takes[0][1], key=lambda x: -x[1])
             cands = [t for t, _ in ranked]
             self.confidence = self._agreement(ranked)  # (measured on the reading alone)
-            ctx = self._context_scores(cands)
-            if ctx is not None:
-                tot = [s + c for (_, s), c in zip(ranked, ctx)]
-                cands = [cands[i] for i in sorted(range(len(cands)), key=lambda i: -tot[i])]
+            cands = self._context_rerank(cands, [s for _, s in ranked])
             vs = self._video([takes[0][0]], [self.tok(cands[0]) or [1]])[0]
             return cands[0], vs, cands
         self.confidence = None  # only measured for one take
@@ -658,11 +667,9 @@ class Recognizer:
         bonus = [CONTACT_BONUS * sum(w in self.contacts for w in re.findall(r"[a-z']+", c.lower()))
                  for c in cands] if self.contacts else [0.0] * len(cands)
         tot = [v + LM_WEIGHT * l + b for v, l, b in zip(vis, lm, bonus)]
-        ctx = self._context_scores(cands)
-        if ctx is not None:
-            tot = [t + c for t, c in zip(tot, ctx)]
         order = sorted(range(len(cands)), key=lambda i: -tot[i])
-        return cands[order[0]], vis[order[0]], [cands[i] for i in order]
+        ranked = self._context_rerank([cands[i] for i in order], [tot[i] for i in order])
+        return ranked[0], vis[cands.index(ranked[0])], ranked
 
     @staticmethod
     def _agreement(ranked):
