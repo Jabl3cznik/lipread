@@ -441,10 +441,10 @@ CONTEXT_WITHOUT_LISTEN = False  # (tools/bench/worker_check.py --context feeds t
 
 
 def setup_context(args, rec):
-    """--listen: what the other person says (microphone, local Whisper) re-ranks the lip
-    reader's best free guesses with a local text model, together with your last sentences and
-    --topic (context.py). Without --listen nothing is loaded: your own sentences and the topic
-    alone gave no gain (README, "Context: what was said before"). Returns (Context, Listener)."""
+    """--listen: the other person's last line (microphone, local Whisper), with --topic,
+    re-ranks the lip reader's best free guesses with a local text model (context.py). Without
+    --listen nothing is loaded: your own sentences and the topic alone gave no gain (README,
+    "Context: what was said before"). Returns (Context, Listener), or (None, None)."""
     if args.list or args.record or getattr(args, "no_context", False):
         return None, None
     if not args.listen and not CONTEXT_WITHOUT_LISTEN:
@@ -454,10 +454,6 @@ def setup_context(args, rec):
     import context as CX
     ctx = CX.Context(topic=getattr(args, "topic", None) if CX.USE_TOPIC else None,
                      own=CX.USE_OWN, partner_lines=CX.PARTNER_LINES)
-    model = args.context_model or CX.MODEL
-    scorer = CX.Scorer(model, int8=CX.INT8 and not getattr(args, "context_full_precision", False), background=True)
-    rec.set_context(ctx, scorer, CX.WEIGHT, CX.WORDS, top=CX.TOP)
-    print(f"Context: what the other person says helps pick your words ({model}, loading in the background)")
     listener = None
     if args.listen:
         import listen
@@ -466,6 +462,14 @@ def setup_context(args, rec):
             print("Listening: what the other person says is written down (never saved) and used as context.")
         except (ImportError, OSError) as e:
             print(f"--listen is not available ({e}). {listen.install_hint()}")
+            if not CONTEXT_WITHOUT_LISTEN:
+                return None, None  # nothing to listen to: do not load the text model
+    model = args.context_model or CX.MODEL
+    int8 = CX.use_int8(getattr(args, "context_full_precision", False), getattr(args, "context_int8", False))
+    scorer = CX.Scorer(model, int8=int8, background=True)
+    rec.set_context(ctx, scorer, CX.WEIGHT, CX.WORDS, top=CX.TOP)
+    print(f"Context: what the other person says helps pick your words ({model}{', 8-bit' if int8 else ''}, "
+          f"loading in the background)")
     return ctx, listener
 
 
@@ -921,7 +925,10 @@ def main():
                     help="with --listen: the text model that judges which guess answers the other person "
                          "(default Qwen/Qwen2.5-1.5B)")
     ap.add_argument("--context-full-precision", action="store_true",
-                    help="the --listen text model in 32-bit (6.3 instead of 3.6 GB, 1.2 instead of 0.8 s; same accuracy within noise)")
+                    help="the --listen text model in 32-bit even with less than 16 GB of memory (6.3 GB)")
+    ap.add_argument("--context-int8", action="store_true",
+                    help="the --listen text model in 8 bits even with 16 GB or more (3.6 GB, 0.4 s quicker, "
+                         "~0.5 points more words wrong)")
     ap.add_argument("--spell-weights", default=None,
                     help="a model tuned on your alphabet recordings, used only for spelling "
                          "(default: data/profiles/<name>/spell_model.pth if it exists)")

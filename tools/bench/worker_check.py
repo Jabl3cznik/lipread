@@ -4,7 +4,7 @@ printed). Checks it runs and shows where the time goes.
 
   python tools/bench/worker_check.py [--user angA_0_0] [clip.mp4 ...]
   python tools/bench/worker_check.py --spell [--word grid] [--speaker s01] [--spell-weights model.pth]
-  python tools/bench/worker_check.py --context [--partner "line|line|..."] [--topic T] [--no-context] [--context-full-precision] [--ctx-weight W]
+  python tools/bench/worker_check.py --context [--partner "line|line|..."] [--topic T] [--no-context] [--context-full-precision | --context-int8] [--ctx-weight W]
 
 Default clips: 4 of person A's test clips straight on and 1 turned 45 deg (the turn check
 must still turn it back), the last one also read again as an F10 take.
@@ -129,7 +129,7 @@ extra = ["--spell-weights", sys.argv[sys.argv.index("--spell-weights") + 1]] if 
 for opt in ("--topic", "--context-model"):
     if opt in sys.argv:
         extra += [opt, sys.argv[sys.argv.index(opt) + 1]]
-extra += [f for f in ("--no-context", "--context-full-precision") if f in sys.argv]
+extra += [f for f in ("--no-context", "--context-full-precision", "--context-int8") if f in sys.argv]
 sys.argv = [sys.argv[0], "--user", user, "--no-daily", "--no-learn", "--skip-setup"] + extra
 APP.main()
 print("typed:", "".join(typed).replace("<bs>", "⌫"))
