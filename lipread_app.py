@@ -453,9 +453,9 @@ def setup_context(args, rec):
         return None, None
     import context as CX
     ctx = CX.Context(topic=getattr(args, "topic", None) if CX.USE_TOPIC else None,
-                     own=CX.USE_OWN)
+                     own=CX.USE_OWN, partner_lines=CX.PARTNER_LINES)
     model = args.context_model or CX.MODEL
-    scorer = CX.Scorer(model, int8=getattr(args, "context_int8", False) or CX.INT8, background=True)
+    scorer = CX.Scorer(model, int8=CX.INT8 and not getattr(args, "context_full_precision", False), background=True)
     rec.set_context(ctx, scorer, CX.WEIGHT, CX.WORDS, top=CX.TOP)
     print(f"Context: what the other person says helps pick your words ({model}, loading in the background)")
     listener = None
@@ -910,17 +910,18 @@ def main():
                     help="spelling on/off: one letter per recording (its name, or alpha, bravo...), typed with "
                          "no space; '' to turn off")
     ap.add_argument("--topic", default=None,
-                    help='what the conversation is about, e.g. "at the doctor": helps pick the words')
+                    help='with --listen: what the conversation is about, e.g. "at the doctor" (no measurable gain)')
     ap.add_argument("--listen", action="store_true",
                     help="write down what the other person says (microphone, local Whisper; never saved) "
                          "and use it to pick your words. Needs: pip install -r requirements-listen.txt")
     ap.add_argument("--listen-model", default="base.en",
                     help="Whisper model for --listen: tiny.en (fastest), base.en (default), small.en (best)")
-    ap.add_argument("--no-context", action="store_true",
-                    help="do not use what was said before to pick the words")
+    ap.add_argument("--no-context", action="store_true", help="turn --listen and --topic off")
     ap.add_argument("--context-model", default=None,
-                    help="text model that judges which guess fits the conversation (default: see context.py)")
-    ap.add_argument("--context-int8", action="store_true", help="8-bit text model: less memory")
+                    help="with --listen: the text model that judges which guess answers the other person "
+                         "(default Qwen/Qwen2.5-1.5B)")
+    ap.add_argument("--context-full-precision", action="store_true",
+                    help="the --listen text model in 32-bit (6.3 instead of 3.6 GB, 1.2 instead of 0.8 s; same accuracy within noise)")
     ap.add_argument("--spell-weights", default=None,
                     help="a model tuned on your alphabet recordings, used only for spelling "
                          "(default: data/profiles/<name>/spell_model.pth if it exists)")
