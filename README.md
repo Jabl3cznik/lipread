@@ -58,7 +58,8 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
    and the lip reader's 10 best guesses for your reply are re-ranked by a local text model
    (Qwen2.5-1.5B) by how well each one answers their last line. When your sentence answers
    what they said ("How are you today?" -> "I am not feeling well"), about 1 in 6 of the
-   wrong words go away; a misheard line does no harm (see "Context: what was said before").
+   wrong words go away (with a tuned profile about 1 in 4, also when Whisper mishears a word in
+   a noisy room); a wrong line does no harm (see "Context: what was said before").
    The black window shows `THEY:` with the last line it heard. Nothing is recorded to disk.
    Install the extra packages once (~3.2 GB download on first use):
    ```
@@ -1070,14 +1071,55 @@ hand-written lines), "I'd like to meet you" became "Nice to meet you" (said: "Hi
 meet you") and "I'm not feeling well" became "I am not feeling well" (said); the other
 readings were the same.
 
-**Limits.** The other person's lines here are written or matched, not recorded: no
-recordings of real conversations with lip videos were available, and a real partner's
-lines will often lead less clearly to your answer than the hand-written ones (between the
-26.7% of those and the 30.1% of loosely related chat lines). How well Whisper writes down
-a real partner in a real room was not measured either (no microphone here): `listen.py`
-was checked on two public speech samples (correct transcripts, 0.5-1.3 s each with
-`base.en` on 2 threads) and on a simulated microphone stream (utterances cut at the
-pauses). Since a wrong line does no harm, the risk is only a smaller gain.
+**Real conditions: a tuned reader, and their line heard by Whisper** (`tools/bench/context_app.py`).
+The tests above used cached guess lists of the untuned reader and the lines as text. Here,
+the app's own code runs end to end:
+- the 69 test clips (person A 23 sentences x 2 takes, person B 23, none of them used for
+  tuning) are read by the app's `Recognizer`, untuned or tuned on the person's setup
+  recordings (as after the first-time setup; person B's tuned with one run instead of
+  three);
+- the hand-written lines are spoken by a local voice (`facebook/mms-tts-eng`) with a room
+  echo and pink noise 20 dB or 10 dB below the voice (a quiet room / a busy cafe), and
+  written down by `listen.py` with the app's settings (`base.en`).
+
+| Whisper `base.en` on their lines | words wrong | seconds per line |
+|---|---|---|
+| no noise (echo only) | 6.7% | 0.8 |
+| noise 20 dB below the voice | 8.6% | 0.8 |
+| noise 10 dB below the voice | 13.4% (`small.en`: 8.3%, 2 s) | 0.8 |
+
+(Part of these are spellings: "10" for "ten", "traveling", "check".)
+
+| Reader (69 clips, one take, app weights) | no line | written line | Whisper, 20 dB | Whisper, 10 dB | wrong line |
+|---|---|---|---|---|---|
+| **tuned** | 16.4% (A 12.6, B 24.2) | **12.7%** [-6.7, -1.1] | **11.6%** [-8.0, -2.0] | **12.7%** [-6.7, -1.1] | 14.8% [-4.7, +1.6] |
+| tuned, 8-bit text model | 16.4% | 13.0% [-6.4, -0.8] | 12.2% [-7.4, -1.6] | 13.0% [-6.5, -0.8] | 15.3% [-4.4, +2.2] |
+| untuned | 15.9% (A 11.0, B 25.8) | 14.8% [-4.8, +3.3] | 14.6% [-5.1, +2.9] | 15.6% [-4.0, +4.0] | 15.6% [-3.8, +3.7] |
+| tuned, two takes (F10), A's 23 sentences | 3.9% | 4.7% | 4.7% | 4.7% | 4.7% |
+
+- **With the tuned reader that a real user has, their line removes about 1 in 4 wrong
+  words** (16.4% -> 12.7%; person B 24.2% -> 17.7%), and **Whisper's transcripts keep
+  all of it**, even in noise: a word misheard here and there barely changes which of your
+  guesses fits. A wrong line: 14.8%, no harm.
+- **Untuned**, on these 69 clips (easier than the 238: 15.9% instead of 31.9%), the gain
+  is small and within noise. On the same 69 clips the cached lists gave 14.6% -> 10.6%
+  with the line, but 10.8% with the text model alone, so on easy clips the line adds
+  little.
+- **F10**: one sentence of 23 got worse in every condition, a wrong line included ("Hi
+  nice to meet you" -> "Nice to meet you": the text model prefers the shorter sentence);
+  the cached lists gave one better (`eval2`). So: no effect on two takes.
+- **Time through the app**: +1.35 s per reading (32-bit), +0.85 s (8-bit); Whisper
+  writes their line in ~0.8 s, while you are still mouthing your answer.
+- Using the text model only on unsure readings (the "Not sure" measure) did not help:
+  the gains also come from confident readings (238 clips: 26.6% always, 27.4% below 0.7
+  confidence).
+
+**Limits.** The other person's lines are written by hand, spoken by a synthetic voice
+with synthetic noise: no recordings of real conversations with lip videos were available.
+A real partner's lines will often lead less clearly to your answer than the hand-written
+ones (the 238-clip test: between the 26.7% of those and the 30.1% of loosely related chat
+lines), and a real room and voice may be harder for Whisper than this. Since a wrong line
+does no harm, the risk is only a smaller gain.
 
 ### Tried in this round without gain
 
@@ -1098,6 +1140,7 @@ pauses). Since a wrong line does no harm, the risk is only a smaller gain.
 | Context: the other person's line taken from real chats (closest match in DailyDialog, BlendedSkillTalk, EmpatheticDialogues) | 30.1% vs 30.2% [-1.2, +1.2]: these lines lead only loosely to our sentences |
 | Context with a smaller text model (Qwen2.5-0.5B) | the right line 30.5% vs a wrong one 31.0%: it cannot use the context |
 | The text model in 8 bits everywhere / bfloat16 | 8-bit: 28.7% vs 26.9% [+0.7, +2.8]; bfloat16: same picks but 100 s per reading without bfloat16 hardware |
+| Context only on unsure readings (confidence below a threshold) | 238 clips: 26.6% always vs 27.4% below 0.7 / 28.3% below 0.5: the gains also come from confident readings |
 
 ### Re-running the tests
 
@@ -1125,6 +1168,7 @@ python tools/bench/letters.py cut|refs|render <angle>|read base <angle>|tune <sp
 python tools/bench/context_test.py contexts ; python tools/bench/context_test.py topics --model Qwen/Qwen2.5-1.5B ; python tools/bench/context_test.py partner_q ; python tools/bench/context_test.py partner_h   # contexts
 python tools/bench/context_test.py score --model Qwen/Qwen2.5-1.5B [--int8] --topn 10 --ctx none,partner_h,partner_h_wrong,partner_q,... ; python tools/bench/context_test.py eval --model Qwen/Qwen2.5-1.5B --topn 10   # what was said before
 python tools/bench/context_test.py fit --model Qwen/Qwen2.5-1.5B --ctx partner_q --topn 10 ; python tools/bench/context_test.py eval2 --model Qwen/Qwen2.5-1.5B --topn 10 ; python tools/bench/context_speed.py [--int8]   # app weights, F10, speed
+python tools/bench/context_app.py tts ; python tools/bench/context_app.py whisper [--model small.en] ; python tools/bench/context_app.py read untuned|tuned [--int8] ; python tools/bench/context_app.py eval   # real conditions
 python tools/bench/worker_check.py --context [--context-int8] --partner "This is my friend Sam.|You look a bit lost. Is everything okay?|Can I get you anything to drink?|Here, I brought you a little gift.|How are you today?"   # through the app worker
 python tools/bench/tempo.py ; python tools/bench/edges.py ; python tools/bench/vocab_cache.py data/bench/nbest.json      # tried without gain
 ```
@@ -1156,7 +1200,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | (this repo) `--file` read 30 fps phone/camera videos as 25 fps | re-timed to 25 fps in gray: 12.2% -> 11.0% words wrong |
 | (this repo) tuning cached a 30 MB table per clip and needed ~11 GB of memory | only the needed part is kept: ~0.5 MB per clip, 5.5 GB peak |
 | (this repo) every profile saved the whole model twice (2 GB per person) | only the tuned part is saved: ~340 MB per person, same readings (`personalize.py shrink` for older profiles) |
-| Each sentence was read on its own, whatever had just been said to you | `--listen`: the other person's last line (local Whisper) re-ranks the 10 best guesses with a local text model (238 clips: 31.9% -> 26.7% words wrong when your sentence answers their line; a wrong line does no harm) |
+| Each sentence was read on its own, whatever had just been said to you | `--listen`: the other person's last line (local Whisper) re-ranks the 10 best guesses with a local text model (238 clips: 31.9% -> 26.7% words wrong when your sentence answers their line; tuned reader, their line heard by Whisper: 16.4% -> 11.6-12.7%; a wrong line does no harm) |
 
 ## Licenses
 
