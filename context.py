@@ -1,5 +1,5 @@
-"""What has been said: your recent sentences, what the other person said and a topic, and a
-local text model (LLM) that scores how well each of the lip reader's guesses fits them.
+"""What has been said (--listen: the other person's last line; --topic) and a local text
+model (LLM) that scores how well each of the lip reader's guesses answers it.
 
     ctx = Context(topic="at the doctor")
     ctx.add(PARTNER, "How are you feeling today?")
@@ -14,13 +14,16 @@ The guesses are scored as the next line of a short transcript:
 
 (tools/bench/context_test.py measures this; README, "Context: what was said before".)
 """
+import os
 import threading
 import time
 
 OWN, PARTNER = "Me", "Other person"
 # the app's defaults (chosen with tools/bench/context_test.py; README, "Context: what was said before")
 MODEL = "Qwen/Qwen2.5-1.5B"
-INT8 = True                 # 8-bit Linear layers: 3.6 instead of 6.3 GB, 0.8 instead of 1.2 s (--context-full-precision: off)
+INT8 = None                 # 8-bit Linear layers (3.6 instead of 6.3 GB, 0.8 instead of 1.2 s, ~0.5 points
+                            # more words wrong); None: only on computers with less than BIG_RAM
+BIG_RAM = 15.0              # GB (a "16 GB" laptop reports ~15.7)
 INT8_KEEP = ("down_proj",)  # ... except these, kept 32-bit
 WEIGHT, WORDS = 0.7, 2.0    # total = beam score + WEIGHT * log P(guess | prompt) + WORDS * words
 TOP = 10                    # re-rank only the reader's best TOP guesses
@@ -95,6 +98,35 @@ class Context:
     def last_partner(self, now=None):
         said = [t for w, t in self.recent(now) if w == PARTNER]
         return said[-1] if said else None
+
+
+def total_ram_gb():
+    """The computer's memory in GB (None if unknown)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("len", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
+                            ("avail", ctypes.c_ulonglong), ("tpage", ctypes.c_ulonglong), ("apage", ctypes.c_ulonglong),
+                            ("tvirt", ctypes.c_ulonglong), ("avirt", ctypes.c_ulonglong), ("aext", ctypes.c_ulonglong)]
+            m = MS()
+            m.len = ctypes.sizeof(MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return m.total / 1e9
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def use_int8(full=False, small=False):
+    """--context-full-precision / --context-int8, else INT8, else by the computer's memory."""
+    if full or small:
+        return small and not full
+    if INT8 is not None:
+        return INT8
+    ram = total_ram_gb()
+    return ram is not None and ram < BIG_RAM
 
 
 def _give_back_memory():

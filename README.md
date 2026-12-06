@@ -53,8 +53,23 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
    ```
    .venv\Scripts\python.exe tools\personalize.py auto data\my_recordings\manifest.tsv data\profiles\<name>\spell_model.pth
    ```
-8. To quit: click the camera window and press **Q**.
-9. **Let it learn from your dictation.** The app keeps each clip it read well, with
+8. **Talking with someone? Add `--listen`.** The microphone hears the other person (your
+   own mouthing is silent), a local speech recognizer (Whisper) writes down what they say,
+   and the lip reader's 10 best guesses for your reply are re-ranked by a local text model
+   (Qwen2.5-1.5B) by how well each one answers their last line. When your sentence answers
+   what they said ("How are you today?" -> "I am not feeling well"), about 1 in 6 of the
+   wrong words go away; a misheard line does no harm (see "Context: what was said before").
+   The black window shows `THEY:` with the last line it heard. Nothing is recorded to disk.
+   Install the extra packages once (~3.2 GB download on first use):
+   ```
+   .venv\Scripts\python.exe -m pip install -r requirements-listen.txt
+   START.bat --listen
+   ```
+   It needs 6.3 GB more memory and adds 1.5-2 s to each reading (4-core CPU); on computers
+   with less than 16 GB it uses an 8-bit text model: 3.6 GB and ~1 s, slightly less accurate.
+   Add `--topic "at the doctor"` if you like (no measurable gain in tests, no harm either).
+9. To quit: click the camera window and press **Q**.
+10. **Let it learn from your dictation.** The app keeps each clip it read well, with
    the text that ended up typed (after any F10 or F8), in `data\profiles\<name>\daily`.
    It drops single takes it was unsure about. Once 30 or more are kept, it suggests
    tuning again; close the app and run
@@ -87,11 +102,18 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | `--list words.txt` | list mode: always answer with one item of the list (single words, commands, names) |
 | `--letters-key "<f6>"` | another key for the first-letters hint (default F8; `""` turns it off) |
 | `--no-learn` | do not remember what was typed (learned phrases, see below) |
-| `--no-daily` | do not keep well-read clips to tune on later (step 9) |
+| `--no-daily` | do not keep well-read clips to tune on later (step 10) |
 | `--spell-key "<f6>"` | another key for spelling (default F7; `""` turns it off) |
 | `--spell-weights FILE` | spell with this model (default: `data\profiles\<name>\spell_model.pth` if it exists); a second reader takes ~0.7 GB more memory (2.5 -> 3.2 GB) |
 | `--spell-case lower` | spelled letters all lower case (`upper`: all capitals; default: the first one capital) |
 | `--mirror` | also read the mirrored video (no clear gain in tests) |
+| `--listen` | write down what the other person says (microphone, local Whisper, never saved) and use their last line to pick your words (step 8; needs `requirements-listen.txt`) |
+| `--listen-model small.en` | Whisper model for `--listen`: `tiny.en` (fastest), `base.en` (default), `small.en` (most accurate) |
+| `--topic "at the doctor"` | what the conversation is about, added to the text model's prompt with `--listen` (no measurable gain) |
+| `--no-context` | turn `--listen` and `--topic` off without removing them from your shortcut |
+| `--context-int8` | the `--listen` text model in 8 bits even with 16 GB of memory or more: 3.6 instead of 6.3 GB, ~0.7 s quicker per reading, 27.4% instead of 26.7% words wrong in tests |
+| `--context-full-precision` | the `--listen` text model in 32 bits even with less than 16 GB of memory |
+| `--context-model NAME` | another text model from Hugging Face for `--listen` (default `Qwen/Qwen2.5-1.5B`) |
 
 ## Phrasebook: your own phrases, typed exactly
 
@@ -864,7 +886,7 @@ Keeping only the readings it was sure of is about as good as being told the true
 and better than keeping everything (the unsure readings are half wrong and taught it
 mistakes: F10 3.9% -> 5.5%). The gain is modest (one take: about 5 words fewer wrong on
 the 46 test clips) and was measured on one person. The app now keeps such clips (and the
-ones fixed with F10 or F8) and `tools\personalize.py daily <name>` tunes on them (Use, step 9).
+ones fixed with F10 or F8) and `tools\personalize.py daily <name>` tunes on them (Use, step 10).
 
 ### Your own examples (commands, single words)
 
@@ -967,6 +989,96 @@ and check how well they read for **you** with
 recordings as examples; per letter and per prompt). On GRID letters this tool gives
 exactly the numbers above (s01: 122/250 both ways).
 
+### Context: what was said before
+
+**Can the conversation help pick the words?** With `--listen`, the lip reader's 10 best
+guesses are re-ranked by a local text model (Qwen2.5-1.5B) that scores each guess as your
+reply to what the other person just said:
+
+```
+Other person: How are you today?
+Me: I am not feeling well.
+```
+
+total = the reader's score + w x log P(guess | their line) + c x number of words.
+
+**Test** (`tools/bench/context_test.py`): 238 webcam clips, 192 different sentences (person
+A 24.1%, B 48.0% words wrong today). w and c are fit on one person and tested on the other;
+95% intervals by paired bootstrap over clips. The contexts:
+
+- **their line, written by hand** (`tools/bench/partner_lines.tsv`): for each sentence,
+  something a person would say just *before* it ("How are you today?" -> "I am not feeling
+  well"; "Why is the living room so cold?" -> "I left the window open last night"), never
+  a reply to it and with none of its content words (checked by script). Written knowing
+  the answer, so this is a good partner whose questions lead to your answers;
+- **their line, written by a small model**: the same task given to Qwen2.5-1.5B-Instruct.
+  Noisier: about 1 in 10 lines is broken ("Sure, here's a possible response:", refusals)
+  and some are replies that give the meaning away ("You're welcome." before "Thank you so
+  much");
+- **their line, from real chats**: for each sentence, the closest line in three chat
+  corpora (DailyDialog, BlendedSkillTalk, EmpatheticDialogues) and the 1-2 lines the other
+  speaker said before it. Real conversation, but our sentences are not from those chats,
+  so the lines lead to them only loosely;
+- **your sentences**: your 1-3 sentences before, as the app typed them (with their errors);
+- **topic**: one of 12 (health, food and drink, home, family, travel, weather, shopping,
+  work, school, free time, pets, greetings), the one under which the sentence is likeliest;
+- **wrong**: the same kind of context taken from another sentence: what happens when the
+  speech recognizer mishears or the conversation has moved on.
+
+| Context (10 best guesses, weights from the other person) | WER (A / B) | vs no context | right vs wrong context |
+|---|---|---|---|
+| the reader alone (today) | 31.9% (24.1 / 48.0) | | |
+| text model, no context | 30.2% (22.6 / 45.7) | | |
+| **their line, written by hand** | **26.7% (18.2 / 44.2)** | **[-5.2, -1.8]** | **26.7% vs 30.2% [-5.2, -1.9]** |
+| their line, written by a small model | 27.7% (19.1 / 45.3) | [-3.9, -1.0] | 27.7% vs 30.3% [-3.9, -1.3] |
+| ... + your sentences | 27.9% | [-3.7, -0.9] | |
+| ... + topic | 27.5% | [-4.2, -1.3] | |
+| their line, from real chats | 30.1% | [-1.2, +1.2] | 30.1% vs 30.7% [-2.4, +1.3] |
+| your sentences | 31.0% | [-0.3, +2.2] | |
+| topic | 30.2% | [-0.8, +0.9] | 30.2% vs 30.5% [-0.8, +0.4] |
+| best possible (the right sentence among the 10) | 21.1% | | |
+
+- **A line from the other person that leads to your answer helps**: about 1 in 6 wrong
+  words go away (31.9% -> 26.7%; 60 clips better, 15 worse), and the gain comes from what
+  the line says: the same lines under other sentences give 30.2%.
+- **A wrong line does no harm**: 30.2%, the same as the text model with no context and not
+  worse than today's reader. A misheard line or a change of subject costs nothing.
+- **Your own sentences and the topic add nothing**, alone or on top of their line. Lines
+  from real chats that only loosely lead to the sentence add nothing either: the gain
+  needs a line your answer actually responds to, as in a real exchange.
+- **The model size matters.** Qwen2.5-0.5B could not use the context (small-model line
+  30.5% vs wrong 31.0%; no context 31.7%). Re-ranking the 40 best guesses instead of 10
+  gave the same gain (28.5% vs wrong 30.5%) at 4x the time; the best 5 gave 28.4%, the
+  best 7 28.0% (small-model lines).
+- **Two takes (F10)**, person A, 23 sentences said twice (127 words, `eval2`, small-model
+  lines): 7.1% -> 3.9% words wrong with their line (3.1% with the 32-bit model); a wrong
+  line 3.9%, no context 4.7%. Too few words to tell these apart, but no harm.
+- **Settings in the app** (`context.py`): w 0.7, c +2 (fit on all clips with the
+  small-model lines; with the hand-written lines they give 26.6% and a wrong line 29.0%),
+  the best 10 guesses, the other person's last line from the last 3 minutes. Nothing is
+  loaded without `--listen`, and nothing changes until the other person has said something.
+
+| Text model (10 guesses, 4 threads) | memory | time added per reading (bench / through the app) | WER, hand-written line (weights from the other person / app weights) |
+|---|---|---|---|
+| 32-bit (default with 16 GB of memory or more) | 6.3 GB | 1.2 s (1.4 s limited to AVX2) / 1.4-2.0 s | 26.7% / 26.6% |
+| 8-bit, down-projections 32-bit (default below 16 GB; `--context-int8`) | 3.6 GB | 0.8 s (0.8 s limited to AVX2) / 0.7-1.1 s | 27.4% / 27.2% (vs 32-bit [+0.1, +1.2]) |
+| 8-bit, all layers | 2.4 GB | 0.6 s | small-model lines 28.7% vs 26.9% at 32-bit [+0.7, +2.8] |
+| bfloat16 | 3.3 GB | 0.4 s, but 100 s without bfloat16 hardware (most laptops) | the same picks as 32-bit (no context) |
+
+Through the app (`tools/bench/worker_check.py --context`, person A's 5 clips with
+hand-written lines), "I'd like to meet you" became "Nice to meet you" (said: "Hi, nice to
+meet you") and "I'm not feeling well" became "I am not feeling well" (said); the other
+readings were the same.
+
+**Limits.** The other person's lines here are written or matched, not recorded: no
+recordings of real conversations with lip videos were available, and a real partner's
+lines will often lead less clearly to your answer than the hand-written ones (between the
+26.7% of those and the 30.1% of loosely related chat lines). How well Whisper writes down
+a real partner in a real room was not measured either (no microphone here): `listen.py`
+was checked on two public speech samples (correct transcripts, 0.5-1.3 s each with
+`base.en` on 2 threads) and on a simulated microphone stream (utterances cut at the
+pauses). Since a wrong line does no harm, the risk is only a smaller gain.
+
 ### Tried in this round without gain
 
 | Idea | Result |
@@ -981,6 +1093,11 @@ exactly the numbers above (s01: 122/250 both ways).
 | Letters: magnet weight 0.5 / 1.5 instead of 1.0 | dev 64.4% -> 62.2% / 61.8% |
 | Letters: the alphabet recorded at the angle the camera will be at (examples and magnet) | 30 deg 54.9% -> 54.3%, 45 deg 44.4% -> 44.9% |
 | Letters without own recordings: a magnet reference from other people's letters | dev 46.4% -> 54.8% (setup magnet -> others' letters), but recording the alphabet 3 times gives 64.4%; tied to the model's version, not built in |
+| Context: your own sentences before (as typed, with their errors) in the text model's prompt, `tools/bench/context_test.py` | 31.0% vs 30.2% without them [-0.3, +2.2]; with the other person's line (small-model lines) 27.9% vs 27.7% |
+| Context: a topic ("at the doctor"; 12 topics) | 30.2% vs 30.2% [-0.8, +0.9]; with the other person's line (small-model lines) 27.5% vs 27.7% (kept as `--topic`: harmless) |
+| Context: the other person's line taken from real chats (closest match in DailyDialog, BlendedSkillTalk, EmpatheticDialogues) | 30.1% vs 30.2% [-1.2, +1.2]: these lines lead only loosely to our sentences |
+| Context with a smaller text model (Qwen2.5-0.5B) | the right line 30.5% vs a wrong one 31.0%: it cannot use the context |
+| The text model in 8 bits everywhere / bfloat16 | 8-bit: 28.7% vs 26.9% [+0.7, +2.8]; bfloat16: same picks but 100 s per reading without bfloat16 hardware |
 
 ### Re-running the tests
 
@@ -1005,6 +1122,10 @@ python tools/bench/fast_check.py files ; python tools/bench/live_turn_check.py ;
 python tools/bench/auto_phrasebook.py data/bench/pb_auto.npz data/bench/nbest.json ; python tools/bench/learned_check.py  # learned phrases
 python tools/bench/initials.py ; python tools/bench/initials.py --takes                     # first letters
 python tools/bench/letters.py cut|refs|render <angle>|read base <angle>|tune <spk> --runs 1|summary ; python tools/bench/spell_check.py --grid s01   # single letters
+python tools/bench/context_test.py contexts ; python tools/bench/context_test.py topics --model Qwen/Qwen2.5-1.5B ; python tools/bench/context_test.py partner_q ; python tools/bench/context_test.py partner_h   # contexts
+python tools/bench/context_test.py score --model Qwen/Qwen2.5-1.5B [--int8] --topn 10 --ctx none,partner_h,partner_h_wrong,partner_q,... ; python tools/bench/context_test.py eval --model Qwen/Qwen2.5-1.5B --topn 10   # what was said before
+python tools/bench/context_test.py fit --model Qwen/Qwen2.5-1.5B --ctx partner_q --topn 10 ; python tools/bench/context_test.py eval2 --model Qwen/Qwen2.5-1.5B --topn 10 ; python tools/bench/context_speed.py [--int8]   # app weights, F10, speed
+python tools/bench/worker_check.py --context [--context-int8] --partner "This is my friend Sam.|You look a bit lost. Is everything okay?|Can I get you anything to drink?|Here, I brought you a little gift.|How are you today?"   # through the app worker
 python tools/bench/tempo.py ; python tools/bench/edges.py ; python tools/bench/vocab_cache.py data/bench/nbest.json      # tried without gain
 ```
 
@@ -1035,6 +1156,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | (this repo) `--file` read 30 fps phone/camera videos as 25 fps | re-timed to 25 fps in gray: 12.2% -> 11.0% words wrong |
 | (this repo) tuning cached a 30 MB table per clip and needed ~11 GB of memory | only the needed part is kept: ~0.5 MB per clip, 5.5 GB peak |
 | (this repo) every profile saved the whole model twice (2 GB per person) | only the tuned part is saved: ~340 MB per person, same readings (`personalize.py shrink` for older profiles) |
+| Each sentence was read on its own, whatever had just been said to you | `--listen`: the other person's last line (local Whisper) re-ranks the 10 best guesses with a local text model (238 clips: 31.9% -> 26.7% words wrong when your sentence answers their line; a wrong line does no harm) |
 
 ## Licenses
 
