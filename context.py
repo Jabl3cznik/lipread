@@ -3,7 +3,7 @@ local text model (LLM) that scores how well each of the lip reader's guesses fit
 
     ctx = Context(topic="at the doctor")
     ctx.add(PARTNER, "How are you feeling today?")
-    scorer = Scorer("Qwen/Qwen2.5-0.5B")         # loads in the background
+    scorer = Scorer("Qwen/Qwen2.5-1.5B", background=True)   # loads in the background
     scorer.score(ctx.prompt(), ["I AM NOT FEELING WELL", "I AM NOT FEELING VERY"])
 
 The guesses are scored as the next line of a short transcript:
@@ -20,10 +20,12 @@ import time
 OWN, PARTNER = "Me", "Other person"
 # the app's defaults (chosen with tools/bench/context_test.py; README, "Context: what was said before")
 MODEL = "Qwen/Qwen2.5-1.5B"
-INT8 = False                # 8-bit Linear layers (--context-int8)
-WEIGHT, WORDS = 0.0, 0.0    # total = beam score + WEIGHT * log P(guess | prompt) + WORDS * words
+INT8 = True                 # 8-bit Linear layers: 3.6 instead of 6.3 GB, 0.8 instead of 1.2 s (--context-full-precision: off)
+INT8_KEEP = ("down_proj",)  # ... except these, kept 32-bit
+WEIGHT, WORDS = 0.7, 2.0    # total = beam score + WEIGHT * log P(guess | prompt) + WORDS * words
 TOP = 10                    # re-rank only the reader's best TOP guesses
-USE_OWN, USE_TOPIC = True, True  # put your last sentences / --topic in the prompt
+PARTNER_LINES = 1           # the prompt: the other person's last line (as measured) ...
+USE_OWN, USE_TOPIC = False, True  # ... with / without your last sentences and --topic
 
 
 def sentence(t):
@@ -52,8 +54,11 @@ def make_prompt(lines, topic=None):
 class Context:
     """Recent lines (yours and the other person's) and an optional topic; old lines expire."""
 
-    def __init__(self, topic=None, max_lines=6, max_age=180.0, own=True):
-        self.topic, self.max_lines, self.max_age, self.own = topic, max_lines, max_age, own
+    def __init__(self, topic=None, max_lines=6, max_age=180.0, own=True, partner_lines=None):
+        """own: your sentences go into the prompt; partner_lines: only the other person's last
+        N lines do (None: all recent ones)."""
+        self.topic, self.max_lines, self.max_age = topic, max_lines, max_age
+        self.own, self.partner_lines = own, partner_lines
         self.lines = []  # [(who, text, time)]
         self.lock = threading.Lock()
 
@@ -81,19 +86,35 @@ class Context:
         return not self.topic and not self.recent(now)
 
     def prompt(self, now=None):
-        return make_prompt([(w, t) for w, t in self.recent(now) if self.own or w != OWN], self.topic)
+        lines = self.recent(now)
+        if self.partner_lines is not None:
+            keep = [i for i, (w, _) in enumerate(lines) if w == PARTNER][-self.partner_lines:] if self.partner_lines else []
+            lines = [x for i, x in enumerate(lines) if x[0] != PARTNER or i in keep]
+        return make_prompt([(w, t) for w, t in lines if self.own or w != OWN], self.topic)
 
     def last_partner(self, now=None):
         said = [t for w, t in self.recent(now) if w == PARTNER]
         return said[-1] if said else None
 
 
+def _give_back_memory():
+    """The float weights replaced by 8-bit ones are freed, but Linux's allocator may keep the
+    pages; hand them back to the system (Windows does this by itself)."""
+    import gc
+    gc.collect()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
 class Scorer:
     """log P(guess | prompt) under a local causal text model. The prompt is run once and its
     key/value cache shared by all guesses, so a list of 40 guesses costs ~40 x 12 tokens."""
 
-    def __init__(self, model="Qwen/Qwen2.5-0.5B", int8=False, background=False):
-        self.name, self.int8 = model, int8
+    def __init__(self, model=MODEL, int8=False, background=False, bf16=False):
+        self.name, self.int8, self.bf16 = model, int8, bf16
         self.lm = self.tok = None
         self.error = None
         self.lock = threading.Lock()
@@ -113,9 +134,15 @@ class Scorer:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
         tok = AutoTokenizer.from_pretrained(self.name)
-        lm = AutoModelForCausalLM.from_pretrained(self.name, torch_dtype=torch.float32).eval()
-        if self.int8:
-            lm = torch.ao.quantization.quantize_dynamic(lm, {torch.nn.Linear}, dtype=torch.qint8)
+        lm = AutoModelForCausalLM.from_pretrained(
+            self.name, torch_dtype=torch.bfloat16 if self.bf16 else torch.float32).eval()
+        if self.int8:  # in place; not the output layer (it shares the word table) nor the
+            # MLP down-projections (their inputs have outliers: all 8-bit lost ~2 points of WER)
+            out = lm.get_output_embeddings()
+            names = {n for n, mod in lm.named_modules() if isinstance(mod, torch.nn.Linear) and mod is not out
+                     and not n.endswith(INT8_KEEP)}
+            lm = torch.ao.quantization.quantize_dynamic(lm, names, dtype=torch.qint8, inplace=True)
+            _give_back_memory()
         self.bos = tok.bos_token_id if tok.bos_token_id is not None else tok.eos_token_id
         self.tok, self.lm = tok, lm
 

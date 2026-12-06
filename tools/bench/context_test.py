@@ -2,10 +2,11 @@
 
   python tools/bench/context_test.py contexts             # build every clip's contexts
   python tools/bench/context_test.py topics [--model M]   # a topic per sentence (zero-shot)
+  python tools/bench/context_test.py partner_q ; python tools/bench/context_test.py partner_h   # their lines
   python tools/bench/context_test.py score --ctx NAME [--model M] [--int8]
   python tools/bench/context_test.py eval [--model M] [--int8] [--topn 10]
   python tools/bench/context_test.py fit --ctx NAME [--model M] [--int8] --topn 10   (the app's weights)
-  python tools/bench/context_test.py eval2 [--model M]    # two takes (F10), person A
+  python tools/bench/context_test.py eval2 --model M --topn 10   # two takes (F10), person A
 
 Data: the 40 best guesses of the 238 webcam clips (data/bench/nbest_webcam_base.json; p1+p2 =
 person A, p3 = person B). Each guess is scored by context.Scorer (the app's own code) as the
@@ -26,6 +27,9 @@ next line of a transcript, with these contexts (NAME):
   partner_q_wrong  another sentence's line (harm check)
   partner_q_own  own_typed, then partner_q (the transcript the app would have)
   partner_q_topic  topic + partner_q (--topic and --listen together)
+  partner_h      a line written by hand for each sentence (tools/bench/partner_lines.tsv):
+                 what someone would say just before it, never a reply, none of its words
+  partner_h_wrong  another sentence's hand-written line (harm check)
   all            topic + own_typed + partner
 eval: chosen = argmax(beam score + w * text model + c * words); w and c are fit on one
 person and tested on the other. Paired bootstrap against the text model without context.
@@ -59,7 +63,7 @@ STOP = set("a an the i you he she it we they me my your our their his her its is
            "to of in on at for with and or but so do does did not no yes this that these those there here "
            "have has had will would can could should please very just some any".split())
 NAMES = ["none", "own_typed", "own_true", "partner", "partner_wrong", "partner_q", "partner_q_wrong",
-         "partner_q_own", "partner_q_topic", "topic", "topic_wrong", "all"]
+         "partner_q_own", "partner_q_topic", "partner_h", "partner_h_wrong", "topic", "topic_wrong", "all"]
 
 
 def words(t):
@@ -217,12 +221,31 @@ def cmd_partner_q(model="Qwen/Qwen2.5-1.5B-Instruct"):
     print(f"{sum(1 for q in out.values() if q)}/{len(out)} sentences got a line without their words")
 
 
+def cmd_partner_h():
+    """The hand-written lines (tools/bench/partner_lines.tsv) into every clip's contexts."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "partner_lines.tsv")
+    lines = dict(l.rstrip("\n").split("\t") for l in open(path, encoding="utf-8") if l.strip() and not l.startswith("#"))
+    ctx = json.load(open(CTX))
+    sents = sorted(lines)
+    rng = random.Random(3)
+    perm = sents[:]
+    while any(lines[a] == lines[b] for a, b in zip(perm, sents)):  # a different line for each
+        rng.shuffle(perm)
+    wrong = dict(zip(sents, perm))
+    for v in ctx.values():
+        v["partner_h"] = [[C.PARTNER, lines[v["ref"]]]]
+        v["partner_h_wrong"] = [[C.PARTNER, lines[wrong[v["ref"]]]]]
+    json.dump(ctx, open(CTX + ".tmp", "w"), indent=1)
+    os.replace(CTX + ".tmp", CTX)
+    print(f"{len(lines)} hand-written lines added")
+
+
 def lines_for(v, name):
     if name == "none":
         return [], None
     if name in ("own_typed", "own_true"):
         return [(C.OWN, t) for t in v[name]], None
-    if name in ("partner", "partner_wrong", "partner_q", "partner_q_wrong"):
+    if name in ("partner", "partner_wrong", "partner_q", "partner_q_wrong", "partner_h", "partner_h_wrong"):
         return [tuple(x) for x in v[name]], None
     if name in ("topic", "topic_wrong"):
         return [], v[name]
@@ -235,8 +258,11 @@ def lines_for(v, name):
     raise SystemExit(f"unknown context {name}")
 
 
+BF16 = "--bf16" in sys.argv  # the text model's weights in bfloat16 (tag _bf16)
+
+
 def tag(model, int8):
-    return model.split("/")[-1] + ("_int8" if int8 else "")
+    return model.split("/")[-1] + ("_int8" if int8 else "") + ("_bf16" if BF16 else "")
 
 
 def cmd_score(name, model, int8, topn=40):
@@ -246,7 +272,7 @@ def cmd_score(name, model, int8, topn=40):
     ctx = json.load(open(CTX))
     path = os.path.join(OUT, f"{tag(model, int8)}_{name}.json")
     res = json.load(open(path)) if os.path.exists(path) else {}
-    sc = C.Scorer(model, int8=int8)
+    sc = C.Scorer(model, int8=int8, bf16=BF16)
     t0, n = time.time(), 0
     for k, c in enumerate(ids):
         if c in res:
@@ -354,7 +380,7 @@ def cmd_eval(model, int8, topn=40):
             line += f"  vs no context [{lo2:+.1f}, {hi2:+.1f}]"
         secs = np.median([v.get("_sec", 0) for v in sc.values()])
         print(line + f"  | {fixed} clips better / {broke} worse | w,c {w} | {secs:.2f} s/clip")
-    for name in ("partner", "partner_q", "topic"):  # the right context against a wrong one
+    for name in ("partner", "partner_q", "partner_h", "topic"):  # the right context against a wrong one
         if name in picks_of and name + "_wrong" in picks_of:
             rows, right = picks_of[name]
             lo, hi = bootstrap(rows, picks_of[name + "_wrong"][1], right)
@@ -374,10 +400,10 @@ def cmd_fit(model, int8, name, topn=10):
         print(f"  w {w:.1f}  c {c:+.0f}  WER {e:.1f}%")
 
 
-def cmd_eval2(model, int8, names=("none", "partner", "topic", "all", "partner_wrong", "topic_wrong")):
-    """Two takes (F10): person A said each of 23 sentences in both sessions (p1, p2). The app
-    reads them together (decoder + CTC on every take, the language model once) and here adds
-    w * text model + c * words, w and c as fitted on person B for one take."""
+def cmd_eval2(model, int8, names=("none", "partner_q", "partner_q_wrong", "partner_q_own"), topn=10):
+    """Two takes (F10): person A said each of 23 sentences in both sessions (p1, p2). As the
+    app: both takes read together (decoder + CTC on every take, the language model once), then
+    the best `topn` re-ranked with + WEIGHT * text model + WORDS * words (context.py's values)."""
     import torch
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
     from lib import Models
@@ -389,13 +415,9 @@ def cmd_eval2(model, int8, names=("none", "partner", "topic", "all", "partner_wr
         if c[:2] in ("p1", "p2"):
             groups[" ".join(norm(d[c]["ref"]))].append(c)
     groups = {k: v for k, v in groups.items() if len(v) == 2}
-    sc = C.Scorer(model, int8=int8)
-    one = {}
-    for name in names:  # the one-take weights fitted without person A
-        path = os.path.join(OUT, f"{tag(model, int8)}_{name}.json")
-        if os.path.exists(path):
-            one[name] = held_out(load_rows(d, ids, json.load(open(path))))[1]["A"]
-    res = {n: [0, 0] for n in ["beam"] + list(one)}
+    sc = C.Scorer(model, int8=int8, bf16=BF16)
+    w, cc = C.WEIGHT, C.WORDS
+    res = {n: [0, 0] for n in ["beam"] + list(names)}
     for ref, (a, b) in sorted(groups.items()):
         encs = [torch.load(f"data/cache/base/{c}.pt")["enc"] for c in (a, b)]
         cands = list(dict.fromkeys(h["text"] for c in (a, b) for h in d[c]["nbest"][:40]))
@@ -406,27 +428,29 @@ def cmd_eval2(model, int8, names=("none", "partner", "topic", "all", "partner_wr
             vis += 0.9 * np.array(s["decoder"]) + 0.1 * np.array(s["ctc"])
         lm = np.array(m.score(torch.zeros(1, 1, 768), toks, parts=("lm",))["lm"])
         base = vis + 0.3 * lm
-        E = np.array([edit_distance(norm(d[a]["ref"]), norm(t)) for t in cands])
-        nw = np.array([len(t.split()) for t in cands])
+        top = np.argsort(-base)[:topn]
+        E = np.array([edit_distance(norm(d[a]["ref"]), norm(cands[i])) for i in top])
+        nw = np.array([len(cands[i].split()) for i in top])
         N = len(norm(d[a]["ref"]))
-        res["beam"][0] += E[int(np.argmax(base))]
+        res["beam"][0] += E[0]
         res["beam"][1] += N
-        for name, (w, cc) in one.items():
+        for name in names:
             lines, topic = lines_for(ctx[b], name)
-            llm = np.array(sc.score(C.make_prompt(lines, topic), cands))
-            res[name][0] += E[int(np.argmax(base + w * llm + cc * nw))]
+            llm = np.array(sc.score(C.make_prompt(lines, topic), [cands[i] for i in top]))
+            res[name][0] += E[int(np.argmax(base[top] + w * llm + cc * nw))]
             res[name][1] += N
-    print(f"two takes, person A, {len(groups)} sentences")
+    print(f"two takes, person A, {len(groups)} sentences, best {topn} re-ranked with w {w}, c {cc}")
     for k, (e, n) in res.items():
         print(f"  {k:<16} WER {100 * e / n:5.1f}%  ({e}/{n})")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["contexts", "topics", "partner_q", "score", "eval", "eval2", "fit"])
+    ap.add_argument("cmd", choices=["contexts", "topics", "partner_q", "score", "eval", "eval2", "fit", "partner_h"])
     ap.add_argument("--ctx", default="none")
     ap.add_argument("--model", default="Qwen/Qwen2.5-0.5B")
     ap.add_argument("--int8", action="store_true")
+    ap.add_argument("--bf16", action="store_true")
     ap.add_argument("--topn", type=int, default=40, help="eval: re-rank only the best N guesses")
     a = ap.parse_args()
     if a.cmd == "contexts":
@@ -435,12 +459,14 @@ if __name__ == "__main__":
         cmd_topics(a.model)
     elif a.cmd == "partner_q":
         cmd_partner_q()
+    elif a.cmd == "partner_h":
+        cmd_partner_h()
     elif a.cmd == "score":
         for name in a.ctx.split(","):
             cmd_score(name, a.model, a.int8, a.topn)
     elif a.cmd == "fit":
         cmd_fit(a.model, a.int8, a.ctx, a.topn)
     elif a.cmd == "eval2":
-        cmd_eval2(a.model, a.int8)
+        cmd_eval2(a.model, a.int8, topn=a.topn)
     else:
         cmd_eval(a.model, a.int8, a.topn)
