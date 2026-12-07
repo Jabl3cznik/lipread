@@ -114,4 +114,14 @@ def install(decoder, beam_search, nbest=40):
         share_encoding_keys(decoder)
     if beam_search is not None and os.environ.get("LIPREAD_FAST_STOP", "1") != "0":
         exact_stop(beam_search, nbest)
+        vectorize(beam_search)
     return True
+
+
+def vectorize(beam_search):
+    """The vectorized search (fast_search.py: same results, no per-hypothesis Python
+    loops), with the exact stop set up above. LIPREAD_VSEARCH=0 turns it off."""
+    if os.environ.get("LIPREAD_VSEARCH", "1") == "0":
+        return False
+    import fast_search
+    return fast_search.install(beam_search, kv_cache=os.environ.get("LIPREAD_KV", "1") != "0")

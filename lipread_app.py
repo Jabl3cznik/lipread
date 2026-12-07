@@ -509,6 +509,11 @@ class App:
         self.learned_new = None   # a text first learned from the last reading (dropped if F10 follows)
         self.frames, self.frame_keys = [], []
         self.faces = None if getattr(args, "no_live_faces", False) else LiveFaces()
+        # mouth crop and visual front-end while recording (live_reader.py); needs LiveFaces
+        self.live = None
+        if self.faces and not getattr(args, "no_live_crop", False) and not self.rec.mirror:
+            import live_reader
+            self.live = live_reader.LiveEncoder(self.rec, self.faces)
         self.jobs = queue.Queue()
         self.busy = 0
         self.tmpdir = tempfile.mkdtemp(prefix="lipread_")
@@ -659,6 +664,8 @@ class App:
             return
         if not self.recording:
             self.frames, self.frame_keys = [], []
+            if self.live and not self.enroll and not self.sentences and not self.spelling:
+                self.live.start()
             self.recording = True
         elif self.enroll:
             self.recording = False
@@ -681,8 +688,13 @@ class App:
                 self.jobs.put(("spell", (frames, keys), self.again_take))
             else:
                 self.busy += 1
-                self.jobs.put((frames, keys, self.again_take))
+                # the live crops of this recording go with it (the next one may start before
+                # the reader gets to this one)
+                live = self.live.stop() if self.live else None
+                self.jobs.put((frames, (keys, live), self.again_take))
             self.again_take = False
+            if self.live:
+                self.live.stop()
 
     def _save_training_clip(self, frames):
         if self.rec_index >= len(self.sentences):
@@ -739,20 +751,29 @@ class App:
                 finally:
                     self.busy -= 1
                 continue
+            keys, live = keys
             try:
                 n += 1
                 path = os.path.join(self.tmpdir, f"clip{n}.mp4")
-                picked = retime_to_fps([(t, i) for i, (t, _) in enumerate(frames)])
-                write_clip([frames[i][1] for i in picked], path)
                 t = time.time()
+                picked = retime_to_fps([(t, i) for i, (t, _) in enumerate(frames)])
                 # face points found while recording (None: the reader finds them itself)
                 # and how far the face is turned (None: the reader measures it itself)
                 lms, yaw = (self.faces.take([keys[i] for i in picked]) if self.faces and len(keys) == len(frames)
                             else (None, None))
+                # mouth crop and front-end done while recording: only when the reader would
+                # not turn the face back to the front (it re-renders the clip for that)
+                import recognizer as R
+                enc = None
+                if live and lms is not None and (
+                        not self.rec.frontalize or (yaw is not None and abs(yaw) < R.FRONT_MIN_YAW - R.YAW_SKIP_MARGIN)):
+                    enc = self.live.finish(live, picked, lms, len(frames))
+                if enc is None:
+                    write_clip([frames[i][1] for i in picked], path)
                 if again and self.rec.takes:
-                    raw, from_book = self.rec.again(path, landmarks=lms, yaw=yaw)
+                    raw, from_book = self.rec.again(path, landmarks=lms, yaw=yaw, enc=enc)
                 else:
-                    raw, from_book = self.rec.transcribe(path, landmarks=lms, yaw=yaw)
+                    raw, from_book = self.rec.transcribe(path, landmarks=lms, yaw=yaw, enc=enc)
                 text = raw if from_book else self.cleanup(raw)
                 note = f"  [{self.rec.source}]" if from_book else ""
                 takes = f"  [{len(self.rec.takes)} takes]" if again else ""
@@ -785,9 +806,11 @@ class App:
                         self.rec.forget(self.learned_new)
                     self.learned_new = text if self.rec.learn(text) else None
                 if self.daily:
+                    if not os.path.exists(path):  # read live: the clip is written after typing
+                        write_clip([frames[i][1] for i in picked], path)
                     kept = self.daily.reading(path, text, None if from_book else conf, again=again)
                     self._daily_hint(kept)
-                else:
+                elif os.path.exists(path):
                     os.remove(path)
             except Exception as e:
                 print(f"Could not read that clip: {e}")
@@ -825,6 +848,8 @@ class App:
                 self.frames.append((now, gray))
                 if self.faces and not self.enroll and not self.sentences:
                     self.frame_keys.append(self.faces.add(gray))
+                    if self.live:
+                        self.live.add(now, gray, self.frame_keys[-1])
 
             view = cv2.flip(frame, 1)  # mirror only the preview, never the recording
             color = (0, 200, 0) if ok else (0, 140, 255)
@@ -905,6 +930,8 @@ def main():
     ap.add_argument("--no-live-faces", action="store_true",
                     help="find the face after recording instead of during it (slower reading; for weak computers "
                          "that drop camera frames)")
+    ap.add_argument("--no-live-crop", action="store_true",
+                    help="cut out the mouth after recording instead of during it (slower reading)")
     ap.add_argument("--no-turn-back", action="store_true",
                     help="do not turn a face seen from the side (camera 40+ degrees beside you) back to the front")
     ap.add_argument("--letters-key", default="<f8>",
