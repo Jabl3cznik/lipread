@@ -595,6 +595,7 @@ class Recognizer:
             if self.fast:
                 import fast_decoding
                 fast_decoding.exact_stop(self._letters_search, nbest=40)
+                fast_decoding.vectorize(self._letters_search)
         self._letters.set(letters)
         with torch.no_grad():
             hyps = self._letters_search(enc)
@@ -739,20 +740,28 @@ class Recognizer:
         """One take. Returns (text, used_phrase_or_list_item: bool)."""
         return self.decode_takes([(enc, None)], use_phrases)
 
-    def transcribe(self, path, use_phrases=True, landmarks=None, yaw=None):
+    def _encoding(self, path, landmarks, yaw, enc):
+        """enc: the encoder output, if the app already made it while recording
+        (live_reader.LiveEncoder); read from the file otherwise."""
+        if enc is None:
+            return self.encode_file(path, landmarks, yaw)
+        self.last_yaw = yaw if yaw is not None else 0.0
+        return enc
+
+    def transcribe(self, path, use_phrases=True, landmarks=None, yaw=None, enc=None):
         """Start a new utterance from one video file."""
         with self.lock:
             self.takes = []
-            enc = self.encode_file(path, landmarks, yaw)
+            enc = self._encoding(path, landmarks, yaw, enc)
             out = self.decode_takes([(enc, None)], use_phrases)
             if not self.takes:  # list mode does not need n-best lists
                 self.takes = [(enc, None)]
             return out
 
-    def again(self, path, use_phrases=True, landmarks=None, yaw=None):
+    def again(self, path, use_phrases=True, landmarks=None, yaw=None, enc=None):
         """Another recording of the SAME utterance: read all takes together."""
         with self.lock:
-            enc = self.encode_file(path, landmarks, yaw)
+            enc = self._encoding(path, landmarks, yaw, enc)
             takes = [(e, nb) for e, nb in self.takes] + [(enc, None)]
             out = self.decode_takes(takes, use_phrases)
             self.takes = takes if self.word_list else self.takes

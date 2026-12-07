@@ -21,7 +21,7 @@ Built on [Chaplin](https://github.com/amanvirparhar/chaplin) (MIT) and the
    fix that first.
 2. Click into the program you want to type in (Notepad, Word, a browser...).
 3. Press **F9**, mouth a sentence slowly and clearly, press **F9** again.
-4. About 3-4 seconds later (on a 4-core laptop) the text is typed at your cursor.
+4. About 2 seconds later (on a 4-core laptop) the text is typed at your cursor.
 5. **Not right? Press F10, mouth the same thing again, press F10.** Both takes are
    read together and the typed text is replaced. You can do it again for a third
    take. This is the biggest accuracy gain for one sentence (see results).
@@ -89,6 +89,7 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | `--fast` | about 2.7x quicker, slightly less accurate |
 | `--full-precision` | do not use the 8-bit model (1.6x slower, same accuracy in tests) |
 | `--no-live-faces` | find the face after recording instead of during it (for very slow computers) |
+| `--no-live-crop` | cut out the mouth after recording instead of during it (slower; for very slow computers) |
 | `--no-turn-back` | do not turn a face seen from the side (45 deg) back to the front before reading |
 | `--cleanup` | let an AI (Ollama, installed separately) fix the text - off by default, it did not help in tests |
 | `--user Anna` | use Anna's profile (her setup recordings and tuned model) |
@@ -790,6 +791,71 @@ less time, so the text typed does not change:
 So a reading now takes about **2.2 s** after the key press (from 3.8 s on the same
 clips; 1280x720 test videos, a 640x480 webcam is a little quicker).
 
+**Twice as fast again: about 1.7 s.** What was left after the key press: write the clip,
+decode it again, cut out the mouth and run the video network's first part (about 1 s), then
+the rest of the video network (0.2-0.3 s) and the sentence search (1.3 s). Ideas from the
+literature and open-source speech toolkits were ranked by expected gain, built in that
+order, and kept only when accuracy stayed the same (ESPnet's speed work, arXiv 2012.13006,
+and its ONNX export, arXiv 2209.09756: key/value caches and batched beam search; fast
+transformer decoding for offline recognition, arXiv 2101.05600; streaming / light visual
+front-ends, LiteVSR, arXiv 2312.09727). Two ideas did not help and were dropped (see
+"Tried in this round without gain").
+
+1. **The mouth is cut out and the video network's first part runs while you are still
+   mouthing** (`live_reader.py`). The crop of frame k needs the face points of frames
+   k-6..k+6 and the first part (a 3D convolution 5 frames deep, then a 2D network per frame)
+   frames k-2..k+2, so both can run in chunks of 8 frames a few frames behind the camera,
+   with the same arithmetic as the reader. After the key press only the last ~8 frames,
+   the conformer and the search are left; the clip file is written only if it is needed
+   (daily learning, or a face turned far enough to be turned back to the front, which
+   re-renders the clip). Checked: the live encoder output is bit-identical to the same
+   frames cropped and encoded at once (48 recordings through the app, `app_latency.py
+   --check`: largest difference 0.0). The crops now come from the camera frames themselves
+   instead of the clip after mp4 compression: 61 clips (`turbo.py pixels`) 16.7% words wrong
+   from the clip, 17.9% from the frames (52 read the same, 3 better, 4 worse: noise).
+   A webcam's frames are not compressed, so they carry camera noise that mp4 compression
+   used to smooth away: with noise like a webcam's added to every frame (`PIXEL_NOISE=2`,
+   60 clips) 32.3% from the clip, 30.3% from the frames (50 the same, 4 better, 2 worse).
+   `--no-live-crop` turns it off.
+2. **The sentence search without per-guess Python loops** (`fast_search.py`). ESPnet's
+   batched beam search scores the 40 guesses of a step in one batch, but then splits every
+   state (6 decoder layers, 16 language-model layers, the CTC state) into 40 pieces, builds
+   40 objects with score dictionaries and stacks them again for the next step; the CTC
+   scorer loops over the 40 guesses three times per step. Here every state stays one
+   tensor and the guesses that survive are picked with one index; the CTC loops are
+   scatter / gather operations. Same arithmetic in the same order: **bit-identical 40-best
+   lists** (60/60 clips, 20/20 F10 pairs). `LIPREAD_VSEARCH=0` turns it off.
+3. **Key/value cache in the decoder and the language model**: each step computes only the
+   newest position instead of all earlier ones again (`LIPREAD_KV=0` turns it off).
+4. **The CTC prefix probability as a scan** (log-cumulative-sum over frames) instead of a
+   Python loop over the frames (`LIPREAD_CTC_SCAN=0`; relative difference 2e-7). The cache
+   changes scores a little more (by up to ~0.4 of scores around -10): the 8-bit layers pick
+   their scale from the rows they get, and with the cache they get only the newest position.
+   57 of 60 texts and 20 of 20 F10 texts the same, words wrong unchanged.
+
+| Search only, 60 clips + 20 F10 pairs (`tools/bench/turbo.py`) | Seconds per reading | Words wrong, one take / F10 | Same text as before |
+|---|---|---|---|
+| before | 1.29 | 33.5% / 3.7% | - |
+| + vectorized search | 1.16 | 33.5% / 3.7% | 60/60, 20/20 (40-best lists bit-identical) |
+| + key/value cache | 0.99 | 33.5% / 3.7% | 57/60, 20/20 |
+| **+ CTC scan** | **0.89** | 33.5% / 3.7% | 57/60, 20/20 |
+| F8 first letters, 30 clips: before / vectorized / **+ caches** | 2.19 / 1.90 / **0.93** | 5.0% / 5.0% / 5.5% | vectorized 30/30 lists identical; with the caches 28/30 texts |
+
+Through the whole app (`tools/bench/app_latency.py`: the app's own code, the clip's frames
+sent at 25 fps as the camera loop sends them, the time from the second F9 to the typed
+text), 20 sentences, each also read again as an F10 take:
+
+| Key release to typed text | One take | F10 | Words wrong | Same text |
+|---|---|---|---|---|
+| before | 3.52 s | 4.22 s | 25.0% | - |
+| **now** | **1.72 s** | **2.30 s** | 22.7% | 17/20, F10 18/20 |
+| keeping still 1.5 s before the key press (`--pause 1.5`), before | 4.26 s | 4.84 s | 25.0% | - |
+| same, **now** | **1.97 s** | **2.52 s** | 28.0% | 16/20, F10 16/20 |
+
+The different texts go both ways (e.g. "We ran out of milk this morning" is now read right,
+"I would like some water" became wrong in the pause test): 3 words of 132 fewer wrong
+without the pause, 4 more with it (F10: 2 more).
+
 **Unsure readings.** How sure the lip reader is shows in its own 40 best guesses: if
 most of their probability (softmax of the scores) is on guesses with the same words as
 the answer, it is usually right. Below 50% agreement the app suggests F10 (one take,
@@ -1140,6 +1206,9 @@ does no harm, the risk is only a smaller gain.
 | Context: the other person's line taken from real chats (closest match in DailyDialog, BlendedSkillTalk, EmpatheticDialogues) | 30.1% vs 30.2% [-1.2, +1.2]: these lines lead only loosely to our sentences |
 | Context with a smaller text model (Qwen2.5-0.5B) | the right line 30.5% vs a wrong one 31.0%: it cannot use the context |
 | The text model in 8 bits everywhere / bfloat16 | 8-bit: 28.7% vs 26.9% [+0.7, +2.8]; bfloat16: same picks but 100 s per reading without bfloat16 hardware |
+| Speed: the language model scored in a second thread while the decoder runs (`turbo.py`) | slower: with 4 cores each the two threads compete (search 0.89 -> 1.32 s); with 2 cores each the search takes 1.02 s and the video network 0.47 -> 0.80 s (reading in all 1.36 -> 1.82 s) |
+| Speed: start reading before the key press, as soon as the mouth stops moving (the mouth's movement measured from the live crops) | camera noise in the still frames looks like movement: with a 1.5 s still pause (noise like a webcam's) the end of the movement was found in 0 of 20 recordings, and trying cost CPU while recording (1.97 -> 3.05 s); a threshold adapted to each clip put the end anywhere from inside the last word to deep in the pause. Not built in |
+| Speed: read only up to the end of the mouth's movement (+ 2-12 frames), 60 test clips (`turbo.py trim`) | the test clips end where the mouth stops: 33.5-33.7% at every margin (15% movement threshold); cutting deeper (25%) 33.0-34.2%: noise |
 | Context only on unsure readings (confidence below a threshold) | 238 clips: 26.6% always vs 27.4% below 0.7 / 28.3% below 0.5: the gains also come from confident readings |
 
 ### Re-running the tests
@@ -1162,6 +1231,9 @@ tools/bench/angle_library.sh ; python tools/bench/angle_library.py summary data/
 python tools/bench/speed.py base q8all beam20 ; python tools/bench/live_faces_check.py   # speed
 LIPREAD_FAST=0 python tools/bench/fast_check.py run base ; python tools/bench/fast_check.py run fast ; python tools/bench/fast_check.py compare base fast   # faster search
 python tools/bench/fast_check.py files ; python tools/bench/live_turn_check.py ; python tools/bench/worker_check.py   # decode once, live turn angle, app worker
+python tools/bench/turbo.py prep ; LIPREAD_VSEARCH=0 LIPREAD_KV=0 LIPREAD_CTC_SCAN=0 python tools/bench/turbo.py run base ; python tools/bench/turbo.py run fast ; python tools/bench/turbo.py compare base fast   # vectorized search, caches
+python tools/bench/turbo.py pixels 60 ; PIXEL_NOISE=2 python tools/bench/turbo.py pixels 60 ; python tools/bench/turbo.py profile   # live crops vs the written clip, where the time goes
+LAT_TAG=before LIPREAD_VSEARCH=0 LIPREAD_KV=0 LIPREAD_CTC_SCAN=0 python tools/bench/app_latency.py --n 20 --again --no-live-crop ; LAT_TAG=after python tools/bench/app_latency.py --n 20 --again [--pause 1.5] [--check]   # whole app
 python tools/bench/auto_phrasebook.py data/bench/pb_auto.npz data/bench/nbest.json ; python tools/bench/learned_check.py  # learned phrases
 python tools/bench/initials.py ; python tools/bench/initials.py --takes                     # first letters
 python tools/bench/letters.py cut|refs|render <angle>|read base <angle>|tune <spk> --runs 1|summary ; python tools/bench/spell_check.py --grid s01   # single letters
@@ -1190,7 +1262,7 @@ Each script's docstring explains its inputs. `manifest.tsv` = `<id>\t<video>\t<t
 | (this repo) `pipelines/data/` was missing from git because `.gitignore` had `data/` | restored; the ignore rule is now `/data/` |
 | Tuning only on sentences; single words gained little (41% -> 51%) | `tools/word_prompts.py` + tuning on the list words: 41% -> 87% (letters 37% -> 66%, 78% with F10) |
 | Setup recordings only made a text report | sound library: picture + fingerprint of every sound per person, look-alike words named in `--list`, visual-only tuning of the setup, 3 runs averaged, blended 70/30 with the original (through the app: two takes 5.5% -> 4.7%, list words 65% -> 69%) |
-| A reading took ~6 s on a laptop CPU | 8-bit model + face found during recording: ~3.5 s; then a search that stops when its answer is settled, the clip decoded once and the face turn measured during recording: ~2.2 s, identical text |
+| A reading took ~6 s on a laptop CPU | 8-bit model + face found during recording: ~3.5 s; then a search that stops when its answer is settled, the clip decoded once and the face turn measured during recording: ~2.2 s, identical text; then the mouth cut out and the video network's first part run during recording, and a vectorized search with key/value caches: ~1.7 s |
 | A wrong reading could only be fixed by mouthing it again or retyping it | F8 + the first letter of each word: read again with that hint (all clips 31.9% -> 11.1% words wrong; person A with F10 1.6%) |
 | Commands could only be taught by recording each 20 times and tuning | own examples: record each list item ~3 times, list mode matches against them (through the app 73% -> 93% right) |
 | No way to type a name or a single letter | F7 spelling: letter names (with their spellings: bee, see, you) or spelling words, read against your own recordings of the alphabet (single letters straight on 38% -> 60%, 76% with a spelling model tuned on your letters; 45 deg 25% -> 44% / 60%) |
