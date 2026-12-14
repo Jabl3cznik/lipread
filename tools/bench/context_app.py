@@ -209,7 +209,8 @@ def cmd_read(reader, int8):
             if a in takes and b in takes:
                 out["f10"][a] = {"ref": text_of(a), "person": person, **read(takes[a] + takes[b], key(text_of(a)))}
         print(f"{reader} {person}: {len(ids)} clips read ({time.time() - t0:.0f} s)", flush=True)
-        del rec
+        rec._context_rerank = real_rerank
+        rec = real_rerank = None
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(OUT, f"read_{reader}{'_int8' if int8 else ''}.json")
     json.dump(out, open(path, "w"), indent=0)

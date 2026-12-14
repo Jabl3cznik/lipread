@@ -401,6 +401,7 @@ class App:
                 self.say(f"Nothing to correct yet - use {self.args.hotkey.strip('<>').upper()} first.")
                 return
             self.letters, self.letters_typed = "", 0
+            from pynput import keyboard
             self.letter_listener = keyboard.Listener(on_press=self._letter_key)
             self.letter_listener.start()
             self.say(f"Type the first letter of each word, then press {name}", 8)
@@ -420,6 +421,7 @@ class App:
         """Collects what is typed after F8 exactly as it lands in the document."""
         if self.letters is None:
             return
+        from pynput import keyboard
         ch = getattr(key, "char", None)
         if ch:
             self.letters += ch

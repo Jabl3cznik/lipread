@@ -139,7 +139,7 @@ class Encoder(torch.nn.Module):
                 pos_enc_class(attention_dim, dropout_rate),
             )
         elif input_layer == "vgg2l":
-            self.embed = VGG2L(idim, attention_dim)
+            raise NotImplementedError("This Lipread build does not include the VGG2L encoder.")
         elif input_layer == "embed":
             self.embed = torch.nn.Sequential(
                 torch.nn.Embedding(idim, attention_dim, padding_idx=padding_idx),
