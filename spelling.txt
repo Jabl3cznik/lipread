@@ -1,0 +1,30 @@
+# Spelling inside dictation (F7): one item per letter. Each letter can be mouthed as its
+# name or as its spelling word (alpha, bravo, ...); the words look clearly different on
+# the lips, the names b/p, d/t, c/z do not. Format: letter = way of writing | another ...
+# (the last form is the spelling word: tools/word_prompts.py spelling.txt --last)
+a = a | ay | alfa | alpha
+b = b | bee | be | bravo
+c = c | see | sea | charlie
+d = d | dee | delta
+e = e | ee | echo
+f = f | ef | eff | foxtrot
+g = g | gee | golf
+h = h | aitch | hotel
+i = i | eye | aye | india
+j = j | jay | juliet | juliett
+k = k | kay | kilo
+l = l | el | ell | lima
+m = m | em | mike
+n = n | en | november
+o = o | oh | owe | oscar
+p = p | pee | pea | papa
+q = q | queue | cue | quebec
+r = r | are | ar | romeo
+s = s | ess | es | sierra
+t = t | tee | tea | tango
+u = u | you | uniform
+v = v | vee | victor
+w = w | double you | whiskey
+x = x | ex | xray | x-ray
+y = y | why | yankee
+z = z | zed | zee | zulu

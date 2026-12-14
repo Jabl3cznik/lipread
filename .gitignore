@@ -21,7 +21,7 @@ dist/
 build/
 
 # Data / models (keep large files out of git)
-data/
+/data/
 *.mp4
 *.avi
 *.pt
@@ -31,3 +31,6 @@ data/
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Lip-reading model files (downloaded by download_models.py)
+benchmarks/

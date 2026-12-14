@@ -1,0 +1,7 @@
+# Optional, only for --listen (what the other person says helps pick your words):
+#   .venv\Scripts\python.exe -m pip install -r requirements-listen.txt
+# faster-whisper writes down the microphone sound; transformers runs the text model
+# (Qwen2.5-1.5B, ~3 GB download once) that judges which guess fits the conversation.
+transformers==4.46.3
+faster-whisper==1.2.1
+sounddevice==0.5.6
