@@ -1,0 +1,111 @@
+import contextlib
+import hashlib
+import io
+import queue
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import cv2
+import numpy as np
+
+import daily
+import download_models as models
+import lipread_app as app
+from app_config import build_parser
+
+
+class AppTests(unittest.TestCase):
+    def test_retention_options(self):
+        parser = build_parser("test")
+        for flags, result in [
+            ([], (False, False)),
+            (["--daily"], (True, False)),
+            (["--learn"], (False, True)),
+            (["--daily", "--learn", "--no-learn", "--no-daily"], (False, False)),
+        ]:
+            args = parser.parse_args(flags)
+            self.assertEqual((args.daily, args.learn), result)
+
+    def test_profile_learning_requires_opt_in(self):
+        parser = build_parser("test")
+        with tempfile.TemporaryDirectory() as root, patch("enrollment.profile_dir", return_value=root), \
+                patch.dict("sys.modules", recognizer=Mock()) as modules:
+            for flags in ([], ["--learn"]):
+                app.make_recognizer(parser.parse_args(["--spell-key", ""] + flags))
+                learned = modules["recognizer"].Recognizer.call_args.kwargs["learned"]
+                self.assertEqual(learned, str(Path(root, "learned.txt")) if flags else None)
+
+    def test_uncertain_daily_clip_is_dropped(self):
+        with tempfile.TemporaryDirectory() as root, patch("daily.folder", return_value=root):
+            clips = daily.DailyClips("test", 0.5)
+            path = Path(root, "clip.mp4")
+            path.write_bytes(b"fixture")
+            clips.reading(str(path), "example", 0.1)
+            clips.finish()
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+    def test_camera_failure_cleans_session(self):
+        session = app.App.__new__(app.App)
+        session.args = build_parser("test").parse_args([])
+        session.listener = session.hotkey = Mock()
+        session.letter_listener = session.daily = None
+        session.jobs = queue.Queue()
+        session.worker = threading.Thread(target=session._worker, daemon=True)
+        with patch.object(cv2, "VideoCapture") as camera, patch.object(cv2, "destroyAllWindows"):
+            camera.return_value.isOpened.return_value = False
+            with self.assertRaisesRegex(SystemExit, "camera"):
+                session.run_session()
+            camera.return_value.release.assert_called_once()
+            self.assertFalse(session.worker.is_alive())
+            self.assertFalse(Path(session.tmpdir).exists())
+
+    def test_retime_and_video_round_trip(self):
+        frames = [(i / 30, np.full((64, 64), i, np.uint8)) for i in range(31)]
+        images = app.retime_to_fps(frames)
+        self.assertEqual(len(images), 25)
+        with tempfile.TemporaryDirectory() as root:
+            path = str(Path(root, "clip.mp4"))
+            app.write_clip(images, path)
+            cap = cv2.VideoCapture(path)
+            try:
+                self.assertTrue(cap.read()[0])
+                self.assertEqual(cap.get(cv2.CAP_PROP_FPS), 25)
+            finally:
+                cap.release()
+
+    def test_tidy(self):
+        self.assertEqual(app.tidy(" I saw SOME ONE "), "I saw someone.")
+        self.assertEqual(app.tidy("   "), "")
+        self.assertEqual(app.tidy("can i?"), "Can I?")
+
+
+class DownloadTests(unittest.TestCase):
+    def test_replace_only_verified_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            dest = Path(root, "checkpoint")
+            dest.write_bytes(b"old")
+            digest = hashlib.sha256(b"new").hexdigest()
+            for data in (b"bad", b"new"):
+                response = io.BytesIO(data)
+                response.headers = {}
+                check = self.assertRaises(ValueError) if data == b"bad" else contextlib.nullcontext()
+                with patch("urllib.request.urlopen", return_value=response), check:
+                    models.download("https://example.invalid", dest, digest)
+                self.assertEqual(dest.read_bytes(), b"old" if data == b"bad" else b"new")
+                self.assertEqual(list(Path(root).iterdir()), [dest])
+
+    def test_git_metadata_and_json(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root, "model.json")
+            for data, valid in [(b"{}", True), (b"[1,2,{}]", True), (b"oops", False)]:
+                path.write_bytes(data)
+                oid = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+                self.assertEqual(models.verified(path, oid), valid)
+                self.assertFalse(models.verified(path, "0" * 40))
+
+
+if __name__ == "__main__":
+    unittest.main()
