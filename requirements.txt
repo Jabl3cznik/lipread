@@ -3,7 +3,7 @@
 # All three break the lip-reading pipeline.
 torch==2.5.1
 torchvision==0.20.1
-torchaudio==2.5.1
+torchaudio==2.11.1
 av==12.3.0
 numpy==1.26.4
 mediapipe==0.10.20
