@@ -1,0 +1,29 @@
+# Phrasebook: one phrase per line. Lines starting with # are ignored.
+# Copy this file to data\profiles\<your name>\phrases.txt and change it to
+# the things YOU say often. When one of them fits your lips about as well as
+# the free guess, it is typed exactly as written here.
+Yes, please.
+No, thank you.
+Thank you so much.
+I need some water.
+I am hungry.
+I am tired.
+I am in pain.
+Please call my family.
+Please call the nurse.
+Can you help me please?
+I need to use the bathroom.
+Could you repeat that more slowly?
+I don't understand.
+Please wait a moment.
+I am feeling better today.
+I would like to sit down.
+Please open the window.
+Please turn on the light.
+I love you.
+See you tomorrow.
+Good morning.
+Good night.
+How are you?
+What time is it?
+Where are my glasses?
