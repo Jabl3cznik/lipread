@@ -76,6 +76,28 @@ class AppTests(unittest.TestCase):
             finally:
                 cap.release()
 
+    def test_first_letter_correction(self):
+        session = app.App.__new__(app.App)
+        session.args = build_parser("test").parse_args([])
+        session.enroll = session.letters = None
+        session.last_typed = "Wrong text"
+        session.rec = Mock(takes=[1])
+        session.jobs = queue.Queue()
+        session.busy = 0
+        session.say = Mock()
+        keyboard = Mock()
+        keyboard.Key.space = object()
+        keyboard.Key.backspace = object()
+        with patch.dict("sys.modules", pynput=Mock(keyboard=keyboard)):
+            session.toggle_letters()
+            session._letter_key(Mock(char="a"))
+            session._letter_key(keyboard.Key.space)
+            session._letter_key(keyboard.Key.backspace)
+            session._letter_key(Mock(char="?"))
+            session.toggle_letters()
+        self.assertEqual(session.jobs.get_nowait(), ("letters", "a?", 2))
+        keyboard.Listener.return_value.stop.assert_called_once()
+
     def test_tidy(self):
         self.assertEqual(app.tidy(" I saw SOME ONE "), "I saw someone.")
         self.assertEqual(app.tidy("   "), "")

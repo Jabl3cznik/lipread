@@ -71,7 +71,7 @@ def load_lm(path):
     import tune_lm
     lm, _ = tune_lm.load_lm()
     if path != "base":
-        lm.load_state_dict(torch.load(path, map_location="cpu", weights_only=False))
+        lm.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
     return lm.eval()
 
 

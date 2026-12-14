@@ -203,6 +203,10 @@ class E2E(torch.nn.Module):
     @property
     def attention_plot_class(self):
         """Return PlotAttentionReport."""
+        from espnet.asr import asr_utils
+        if asr_utils.PlotAttentionReport is None:
+            raise RuntimeError("Attention plots require Chainer.")
+        from espnet.nets.pytorch_backend.transformer.plot import PlotAttentionReport
         return PlotAttentionReport
 
     def __init__(self, odim, args, ignore_id=-1):

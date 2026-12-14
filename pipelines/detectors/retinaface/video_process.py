@@ -68,7 +68,8 @@ class VideoProcess:
             return
         # Affine transformation and crop patch
         sequence = self.crop_patch(video, preprocessed_landmarks)
-        assert sequence is not None, f"cannot crop a patch from {filename}."
+        if sequence is None:
+            raise ValueError("Cannot crop a mouth patch from the supplied video.")
         return sequence
 
 
