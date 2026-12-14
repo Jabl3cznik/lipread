@@ -309,7 +309,7 @@ def build_for_profile(profile, rec):
 
 def load(profile):
     path = os.path.join(profile, "library.pt")
-    return torch.load(path, weights_only=False) if os.path.exists(path) else None
+    return torch.load(path, weights_only=True) if os.path.exists(path) else None
 
 
 def main():

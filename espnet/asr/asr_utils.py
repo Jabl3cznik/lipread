@@ -766,11 +766,11 @@ def torch_load(path, model):
 
     """
     if "snapshot" in os.path.basename(path):
-        model_state_dict = torch.load(path, map_location=lambda storage, loc: storage)[
+        model_state_dict = torch.load(path, weights_only=True, map_location=lambda storage, loc: storage)[
             "model"
         ]
     else:
-        model_state_dict = torch.load(path, map_location=lambda storage, loc: storage)
+        model_state_dict = torch.load(path, weights_only=True, map_location=lambda storage, loc: storage)
 
     if hasattr(model, "module"):
         model.module.load_state_dict(model_state_dict)

@@ -416,7 +416,7 @@ class Recognizer:
             return out
         h = hashlib.sha1(json.dumps([clips, str(self.weights)]).encode()).hexdigest()[:12]
         cache = os.path.splitext(path)[0] + f".examples-{h}.pt"
-        encs = torch.load(cache) if os.path.exists(cache) else {}
+        encs = torch.load(cache, weights_only=True) if os.path.exists(cache) else {}
         todo = [p for p, _ in clips if p not in encs]
         if todo:
             print(f"  reading {len(todo)} of your own example recordings of the list items (once)...")

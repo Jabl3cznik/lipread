@@ -38,7 +38,7 @@ def full(part, original):
 
 def load_into(model, path):
     """Lay a saved personal model (changed tensors only, or a full one) over `model`."""
-    part = torch.load(path, map_location="cpu", weights_only=False)
+    part = torch.load(path, map_location="cpu", weights_only=True)
     bad = model.load_state_dict(part, strict=False).unexpected_keys
     if bad:
         raise ValueError(f"{path} does not fit this model (e.g. {bad[0]})")
