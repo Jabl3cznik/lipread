@@ -18,7 +18,7 @@ with these changes:
   * default hotkey is F9, because pressing Alt alone opens the menu bar in
     many Windows programs (e.g. Notepad) and the typed text then goes to the menu
 """
-import argparse
+from contextlib import ExitStack
 import os
 import queue
 import sys
@@ -29,17 +29,12 @@ import time
 import cv2
 import numpy as np
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-MODEL_FPS = 25
-MIN_SECONDS = 1.0  # clips shorter than ~1 s are unreliable
+from app_config import build_parser
+from recording import MIN_SECONDS, MODEL_FPS, retime_to_fps, write_clip
+from reader_setup import make_recognizer, build_library
+from text_output import Cleanup, tidy
 
-CLEANUP_PROMPT = (
-    "You fix the output of a lip-reading model. The input is in all caps and may "
-    "contain words that were misread because they look similar on the lips "
-    "(for example p/b/m, f/v, t/d/n). Change only words that clearly do not fit; "
-    "keep the other words and the word order. Do not add new content. "
-    "Return only the corrected sentence with normal capitalization and punctuation."
-)
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 # ----------------------------------------------------------------------------
@@ -200,34 +195,8 @@ class LiveFaces:
 
 
 # ----------------------------------------------------------------------------
-# Recording helpers
+# Camera overlay
 # ----------------------------------------------------------------------------
-def retime_to_fps(frames, fps=MODEL_FPS):
-    """frames: list of (timestamp, gray image). Returns images at exactly `fps`,
-    so speech in the clip moves at its real speed whatever the camera delivered."""
-    if len(frames) < 2:
-        return [f for _, f in frames]
-    t0 = frames[0][0]
-    times = np.array([t - t0 for t, _ in frames])
-    n_out = max(int(round(times[-1] * fps)), 1)
-    out = []
-    j = 0
-    for k in range(n_out):
-        t = k / fps
-        while j + 1 < len(times) and abs(times[j + 1] - t) <= abs(times[j] - t):
-            j += 1
-        out.append(frames[j][1])
-    return out
-
-
-def write_clip(images, path, fps=MODEL_FPS):
-    h, w = images[0].shape[:2]
-    vw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h), False)
-    for im in images:
-        vw.write(im)
-    vw.release()
-
-
 _FONT_CACHE = {}
 FONT_FILES = [
     r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf",
@@ -284,157 +253,9 @@ def draw_panel(view, lines):
     return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
 
-SPELLING = os.path.join(HERE, "spelling.txt")
-
-
-def make_recognizer(args, phrases=True):
-    """Lip reader for this user: their tuned model, phrasebook and contacts if they exist."""
-    import glob
-    import enrollment
-    from recognizer import Recognizer
-    prof = enrollment.profile_dir(args.user)
-    personal = os.path.join(prof, "model.pth")
-    # tools/personalize.py auto saves a blend with the original model (best for dictation) and the
-    # full-strength tuned model; single words are read best by the full-strength one
-    full = os.path.join(prof, "model_full.pth")
-    if args.list and os.path.exists(full):
-        personal = full
-    book = args.phrases or os.path.join(prof, "phrases.txt")
-    templates = args.templates or os.path.join(prof, "templates.txt")
-    contacts = args.contacts or os.path.join(prof, "contacts.txt")
-    # the person's own setup recordings are the reference for list mode
-    refs = glob.glob(os.path.join(prof, "clips", "*.mp4")) + glob.glob(os.path.join("data", "my_recordings", "*.mp4"))
-    # the person's own recordings of single words / commands, with their text: list items
-    # are also matched against these (own examples)
-    examples = {}
-    if phrases:
-        for tsv, pc, tc in ((os.path.join(prof, "clips.tsv"), 1, 4),
-                            (os.path.join("data", "my_recordings", "manifest.tsv"), 1, 2)):
-            if os.path.exists(tsv):
-                for l in open(tsv, encoding="utf-8"):
-                    f = l.rstrip("\n").split("\t")
-                    if len(f) > max(pc, tc):
-                        examples[os.path.abspath(f[pc])] = f[tc]
-    rec = Recognizer(weights=args.weights or (personal if os.path.exists(personal) else None),
-                     fast=args.fast, mirror=args.mirror, phrase_margin=args.phrase_margin,
-                     phrases=book if phrases and os.path.exists(book) else None,
-                     contacts=contacts if phrases and os.path.exists(contacts) else None,
-                     word_list=args.list if phrases else None, reference_clips=refs,
-                     templates=templates if phrases and os.path.exists(templates) else None,
-                     frontalize=not getattr(args, "no_turn_back", False),
-                     int8=not getattr(args, "full_precision", False),
-                     examples=examples,
-                     learned=os.path.join(prof, "learned.txt")
-                     if phrases and not args.list and not getattr(args, "no_learn", False) else None)
-    if args.list and phrases:
-        warn_look_alikes(prof, args.list)
-    spell = getattr(args, "spelling", None) or SPELLING
-    if phrases and not args.list and getattr(args, "spell_key", "") and os.path.exists(spell):
-        os.makedirs(prof, exist_ok=True)
-        # a model tuned on the person's own alphabet recordings, for spelling only (README,
-        # "Single letters and spelling"): letters 62% -> 76% right; dictation keeps its model
-        sw = getattr(args, "spell_weights", None) or os.path.join(prof, "spell_model.pth")
-        if os.path.exists(sw):
-            print(f"Spelling with its own model: {sw}")
-            srec = Recognizer(weights=sw, fast=args.fast, mirror=args.mirror, reference_clips=refs,
-                              frontalize=not getattr(args, "no_turn_back", False),
-                              int8=not getattr(args, "full_precision", False))
-            srec.load_spelling(spell, examples, cache_base=os.path.join(prof, "spelling_tuned"))
-            rec.use_spell_reader(srec)
-        else:
-            rec.load_spelling(spell, examples, cache_base=os.path.join(prof, "spelling"))
-    return rec
-
-
-def warn_look_alikes(prof, list_path):
-    """With a sound library from the setup: name the list words that look most alike for this person."""
-    import sound_library
-    lib = sound_library.load(prof)
-    if lib is None:
-        return
-    words = [l.strip() for l in open(list_path, encoding="utf-8") if l.strip() and not l.startswith("#")]
-    pairs = sound_library.list_warnings(lib, [w for w in words if " " not in w.strip()], limit=5)
-    if pairs:
-        print("Words in your list that look most alike when YOU say them (replace one of a pair if it gets mixed up):")
-        for d, a, b in pairs:
-            print(f"   {a} ~ {b}")
-
-
-def build_library(user, rec):
-    """The sound library: a picture and a fingerprint of every sound as this person makes it."""
-    import enrollment
-    import sound_library
-    print("Building your sound library (how each sound looks when you speak)...")
-    try:
-        print("\n" + sound_library.build_for_profile(enrollment.profile_dir(user), rec) + "\n")
-    except Exception as e:
-        print(f"  could not build the sound library: {e}")
-
-
 def enhance(gray):
     """Contrast boost for dim rooms (CLAHE on brightness)."""
     return cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
-
-
-# ----------------------------------------------------------------------------
-# Text cleanup
-# ----------------------------------------------------------------------------
-# The lip reader sometimes writes compound words as two words ("SOME ONE").
-# Only unambiguous pairs are joined ("any one", "every one", "in to" can be correct).
-COMPOUNDS = {
-    "some one": "someone", "some body": "somebody", "some thing": "something", "some where": "somewhere",
-    "any body": "anybody", "any thing": "anything", "any where": "anywhere",
-    "every body": "everybody", "every thing": "everything", "every where": "everywhere",
-    "no body": "nobody", "no where": "nowhere",
-    "my self": "myself", "your self": "yourself", "him self": "himself", "her self": "herself",
-    "it self": "itself", "our selves": "ourselves", "them selves": "themselves",
-    "to day": "today", "to night": "tonight", "to morrow": "tomorrow",
-    "with out": "without", "can not": "cannot", "week end": "weekend", "break fast": "breakfast",
-}
-
-
-def tidy(text):
-    text = " " + " ".join(text.strip().lower().split()) + " "
-    for split, joined in COMPOUNDS.items():
-        text = text.replace(f" {split} ", f" {joined} ")
-    text = text.strip()
-    if not text:
-        return ""
-    text = " " + text + " "
-    text = text.replace(" i ", " I ").replace(" i'", " I'").strip()
-    text = text[0].upper() + text[1:]
-    if text[-1] not in ".?!":
-        text += "."
-    return text
-
-
-class Cleanup:
-    def __init__(self, model):
-        self.model = model
-        self.client = None
-        if model:
-            try:
-                import ollama
-                self.client = ollama.Client()
-                self.client.list()  # fails fast if Ollama is not running
-            except Exception:
-                print("Ollama is not running - raw lip-reading text will be typed.")
-                self.client = None
-
-    def __call__(self, raw):
-        if not raw.strip():
-            return ""
-        if self.client is None:
-            return tidy(raw)
-        try:
-            r = self.client.chat(model=self.model, think=False, messages=[
-                {"role": "system", "content": CLEANUP_PROMPT},
-                {"role": "user", "content": raw}])
-            text = r["message"]["content"].strip().strip('"')
-            return tidy(text) if text else tidy(raw)
-        except Exception as e:
-            print(f"Cleanup failed ({e}); typing raw text.")
-            return tidy(raw)
 
 
 CONTEXT_WITHOUT_LISTEN = False  # (tools/bench/worker_check.py --context feeds the other person's lines itself)
@@ -483,7 +304,6 @@ class App:
         self.args = args
         print("Loading lip-reading model ...")
         self.rec = make_recognizer(args)
-        self.context, self.listener = setup_context(args, self.rec)
         import enrollment
         self.enroll = None
         if not args.record and (args.setup or (enrollment.status(args.user) == "new" and not args.skip_setup)):
@@ -516,8 +336,7 @@ class App:
             self.live = live_reader.LiveEncoder(self.rec, self.faces)
         self.jobs = queue.Queue()
         self.busy = 0
-        self.tmpdir = tempfile.mkdtemp(prefix="lipread_")
-        threading.Thread(target=self._worker, daemon=True).start()
+        self.worker = threading.Thread(target=self._worker, daemon=True)
         keys = {args.hotkey: self.toggle}
         if args.again_key and not args.record:
             keys[args.again_key] = self.toggle_again
@@ -525,7 +344,7 @@ class App:
         self.letters, self.letters_typed, self.letter_listener = None, 0, None
         # learn from daily use: well-read clips are kept to tune on later (daily.py)
         self.daily = None
-        if not args.record and not args.list and not getattr(args, "no_daily", False):
+        if not args.record and not args.list and getattr(args, "daily", False):
             import daily
             from recognizer import UNSURE
             self.daily = daily.DailyClips(args.user, UNSURE)
@@ -536,7 +355,7 @@ class App:
         if getattr(args, "spell_key", None) and not args.record and not args.list and self.rec.spelling:
             keys[args.spell_key] = self.toggle_spell
         self.hotkey = keyboard.GlobalHotKeys(keys)
-        self.hotkey.start()
+        self.context, self.listener = setup_context(args, self.rec)
 
     def say(self, text, seconds=2.5):
         print(text)
@@ -728,7 +547,10 @@ class App:
     def _worker(self):
         n = 0
         while True:
-            frames, keys, again = self.jobs.get()
+            job = self.jobs.get()
+            if job is None:
+                return
+            frames, keys, again = job
             if frames in ("spell", "spell_end"):
                 try:
                     if frames == "spell":
@@ -751,8 +573,8 @@ class App:
                 finally:
                     self.busy -= 1
                 continue
-            keys, live = keys
             try:
+                keys, live = keys
                 n += 1
                 path = os.path.join(self.tmpdir, f"clip{n}.mp4")
                 t = time.time()
@@ -817,8 +639,25 @@ class App:
             finally:
                 self.busy -= 1
 
+    def run_session(self):
+        with ExitStack() as stack:
+            if self.listener:
+                stack.callback(self.listener.stop)
+            self.tmpdir = stack.enter_context(tempfile.TemporaryDirectory(prefix="lipread_"))
+            self.worker.start()
+            stack.callback(self._finish_jobs)
+            self.run()
+
     def run(self):
-        cam = cv2.VideoCapture(self.args.camera, cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY)
+        with ExitStack() as stack:
+            self.hotkey.start()
+            stack.callback(self.hotkey.stop)
+            stack.callback(cv2.destroyAllWindows)
+            cam = cv2.VideoCapture(self.args.camera, cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY)
+            stack.callback(cam.release)
+            self._camera_loop(cam)
+
+    def _camera_loop(self, cam):
         cam.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
         if not cam.isOpened():
@@ -899,14 +738,13 @@ class App:
                 elif k in (ord("r"), ord("R")) and enroll.started:
                     enroll.redo()
                     self.say("OK - record that one again.")
-        cam.release()
-        cv2.destroyAllWindows()
-        self.hotkey.stop()
-        if self.listener:
-            self.listener.stop()
+
+    def _finish_jobs(self):
+        if self.letter_listener:
+            self.letter_listener.stop()
+        self.jobs.put(None)
+        self.worker.join()
         if self.daily:
-            while self.busy > 0:  # let the last reading finish, then keep its clips
-                time.sleep(0.1)
             kept = self.daily.finish()
             if kept:
                 print(f"{kept} well-read clips kept since the last tuning (data/profiles/{self.args.user}/daily). "
@@ -914,85 +752,7 @@ class App:
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--hotkey", default="<f9>", help="pynput hotkey, e.g. <f9>, <alt>, <ctrl>+<alt>+l")
-    ap.add_argument("--again-key", default="<f10>",
-                    help="record another take of the last utterance; all takes are read together and the "
-                         "typed text is replaced (default F10; empty to turn off)")
-    ap.add_argument("--camera", type=int, default=0, help="camera number if you have more than one")
-    ap.add_argument("--cleanup", action="store_true",
-                    help="let an Ollama AI model fix the text (off by default: in tests it did not improve accuracy)")
-    ap.add_argument("--cleanup-model", default="qwen3:4b", help="Ollama model used by --cleanup")
-    ap.add_argument("--enhance", action="store_true", help="contrast boost for dim rooms")
-    ap.add_argument("--fast", action="store_true", help="about 2.7x quicker, slightly less accurate")
-    ap.add_argument("--full-precision", action="store_true",
-                    help="do not use the 8-bit model (1.6x slower, same accuracy in tests)")
-    ap.add_argument("--no-live-faces", action="store_true",
-                    help="find the face after recording instead of during it (slower reading; for weak computers "
-                         "that drop camera frames)")
-    ap.add_argument("--no-live-crop", action="store_true",
-                    help="cut out the mouth after recording instead of during it (slower reading)")
-    ap.add_argument("--no-turn-back", action="store_true",
-                    help="do not turn a face seen from the side (camera 40+ degrees beside you) back to the front")
-    ap.add_argument("--letters-key", default="<f8>",
-                    help="key to type the first letters of the words as a hint for the last reading "
-                         "(press it, type the letters, press it again); '' to turn off")
-    ap.add_argument("--spell-key", default="<f7>",
-                    help="spelling on/off: one letter per recording (its name, or alpha, bravo...), typed with "
-                         "no space; '' to turn off")
-    ap.add_argument("--topic", default=None,
-                    help='with --listen: what the conversation is about, e.g. "at the doctor" (no measurable gain)')
-    ap.add_argument("--listen", action="store_true",
-                    help="write down what the other person says (microphone, local Whisper; never saved) "
-                         "and use it to pick your words. Needs: pip install -r requirements-listen.txt")
-    ap.add_argument("--listen-model", default="base.en",
-                    help="Whisper model for --listen: tiny.en (fastest), base.en (default), small.en (best)")
-    ap.add_argument("--no-context", action="store_true", help="turn --listen and --topic off")
-    ap.add_argument("--context-model", default=None,
-                    help="with --listen: the text model that judges which guess answers the other person "
-                         "(default Qwen/Qwen2.5-1.5B)")
-    ap.add_argument("--context-full-precision", action="store_true",
-                    help="the --listen text model in 32-bit even with less than 16 GB of memory (6.3 GB)")
-    ap.add_argument("--context-int8", action="store_true",
-                    help="the --listen text model in 8 bits even with 16 GB or more (3.6 GB, 0.4 s quicker, "
-                         "~0.5 points more words wrong)")
-    ap.add_argument("--spell-weights", default=None,
-                    help="a model tuned on your alphabet recordings, used only for spelling "
-                         "(default: data/profiles/<name>/spell_model.pth if it exists)")
-    ap.add_argument("--spell-case", choices=["name", "lower", "upper"], default="name",
-                    help="spelled letters: name = first one capital (default), lower, upper")
-    ap.add_argument("--no-learn", action="store_true",
-                    help="do not remember typed texts as learned phrases (data/profiles/<user>/learned.txt)")
-    ap.add_argument("--no-daily", action="store_true",
-                    help="do not keep well-read dictation clips for tuning later (data/profiles/<user>/daily)")
-    ap.add_argument("--mirror", action="store_true",
-                    help="also read the mirrored video and average (no clear gain in tests)")
-    ap.add_argument("--phrases", metavar="PHRASES.txt",
-                    help="phrasebook: your own phrases, one per line, typed exactly when they match "
-                         "(default: data/profiles/<user>/phrases.txt if it exists)")
-    ap.add_argument("--templates", metavar="TEMPLATES.txt",
-                    help="sentence patterns, one per line, e.g. {call|text} {Anna|Tom} {now|tonight}; "
-                         "the best-fitting sentence is typed when it matches about as well as the free guess "
-                         "(default: data/profiles/<user>/templates.txt if it exists)")
-    ap.add_argument("--contacts", metavar="NAMES.txt",
-                    help="names you use (one per line) - recognised more often inside sentences "
-                         "(default: data/profiles/<user>/contacts.txt if it exists)")
-    ap.add_argument("--list", metavar="WORDS.txt",
-                    help="list mode: always answer with one item of this list (single words, commands, names)")
-    ap.add_argument("--phrase-margin", type=float, default=10.0,
-                    help="how readily a phrase is used: higher = more often (default 10; "
-                         "try 15 if your phrases are almost always right, 6 if wrong phrases appear)")
-    ap.add_argument("--user", default="default", help="whose profile to use (each person records their own setup)")
-    ap.add_argument("--setup", action="store_true", help="run (or continue) the sound setup now")
-    ap.add_argument("--skip-setup", action="store_true", help="do not show the first-time sound setup")
-    ap.add_argument("--report", action="store_true", help="re-make the sound report for --user and exit")
-    ap.add_argument("--weights", help="personal model made by tools/personalize.py "
-                                      "(default: data/profiles/<user>/model.pth if it exists)")
-    ap.add_argument("--record", metavar="SENTENCES.txt",
-                    help="recording mode: show each sentence, save clips to data/my_recordings for tuning")
-    ap.add_argument("--file", nargs="+", help="read video file(s) instead of the camera, print the text and exit; "
-                                              "several files = several takes of the same utterance, read together")
-    args = ap.parse_args()
+    args = build_parser(__doc__).parse_args()
 
     os.chdir(HERE)
     sys.path.insert(0, HERE)
@@ -1012,7 +772,7 @@ def main():
         if rec.alternatives[1:]:
             print("other guesses: " + " | ".join(rec.alternatives[1:]))
         return
-    App(args).run()
+    App(args).run_session()
 
 
 if __name__ == "__main__":
