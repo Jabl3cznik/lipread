@@ -1,0 +1,195 @@
+# What the other person might say just BEFORE each test sentence (written by hand for
+# tools/bench/context_test.py, context "partner_h"). Rules: a line that leads to the
+# sentence, never a reply to it, and none of the sentence's content words.
+Can we meet outside the main entrance	Where should I wait for you when I get there?
+Can you help me please	You look a bit lost. Is everything okay?
+Can you pass me the salt please	Is there anything else you need for your food?
+Can you repeat that more slowly	The appointment is at 3:45 on the second, room 214, bring form B.
+Could you help me please	You look a bit lost. Is everything okay?
+Could you say that again slowly	The appointment is at 3:45 on the second, room 214, bring form B.
+He always takes the stairs instead of the elevator	How does your dad stay so fit?
+He cut his finger while chopping onions	Why is there a bandage on his hand?
+He drives a small red car	How will I recognise him when he picks me up?
+He fixed the bike with an old wrench	I thought his chain was broken. What happened?
+He forgot his keys in the car again	Why is your husband standing outside the house?
+He is allergic to peanuts and shellfish	Is there anything your son can't eat?
+He is training for a marathon	Why does he get up so early every day?
+He learned to swim when he was little	Is he okay going in the deep end of the pool?
+He lost his voice after the concert	Why isn't he saying anything?
+He plays basketball with his friends on weekends	What does your son do for fun?
+He reads the news every morning	How does he always know what's going on?
+He spilled coffee on his keyboard	Why isn't his computer working?
+He takes the dog for a walk every evening	Who looks after the pets in your family?
+He wants to become a doctor one day	What does your son hope to do when he grows up?
+He works the night shift at the hospital	Why is he always asleep during the day?
+He wrote a long letter to his grandmother	What did he do all afternoon?
+Hello, nice to meet you	This is my friend Sam.
+Hi, nice to meet you	This is my friend Sam.
+I always forget to bring a pen	Do you have something to write with?
+I am going to the gym after work	What are your plans for this evening?
+I am looking for a quiet place to study	Can I help you find something?
+I am not feeling very well	How are you today?
+I am not feeling well	How are you today?
+I bought fresh bread from the bakery	What's in the paper bag?
+I can never remember where I parked	Why are you walking up and down the rows?
+I finished the book in one night	Did you like the novel I lent you?
+I have a dentist appointment on Monday	Are you free at the start of next week?
+I heard a strange noise in the attic	You look worried. What's wrong?
+I left the window open last night	Why is the living room so cold?
+I like the smell of fresh cut grass	What's your favourite thing about summer?
+I like to read before going to bed	How do you relax in the evening?
+I lost my glasses somewhere in the house	What are you searching for?
+I need a few more minutes	Are you ready to leave?
+I need a little more time	Are you ready to leave?
+I need a new pair of running shoes	What are you shopping for today?
+I need to charge my laptop	Is everything set up for your presentation?
+I prefer tea without any sugar	How do you take your drink?
+I spent the whole weekend cleaning	What did you get up to on Saturday and Sunday?
+I think the store is still open	Is it too late to get groceries?
+I usually go for a run in the morning	How do you keep fit?
+I would like a glass of water	Can I get you anything to drink?
+I would like some water	Can I get you anything to drink?
+I would rather walk than take the bus	Do you want a ride to the station?
+It started raining just as we got home	Did you get caught in the storm?
+Let me know when you are ready to go	I'm almost done getting dressed.
+My brother is learning to play the guitar	What's that music coming from upstairs?
+My favourite season is autumn	Which time of year do you like best?
+My grandfather tells the funniest stories	Who do you like visiting most in your family?
+My phone keeps losing its signal	Why do your calls cut out all the time?
+My shoes are soaking wet	Why are you walking so strangely?
+My sister just started a new job	How is everyone in your family?
+No, I do not want that	Would you like some dessert?
+No, I don't want that	Would you like some dessert?
+Our cat sleeps on the windowsill all day	What does your pet do while you're out?
+Our flight leaves early tomorrow morning	When do you set off on holiday?
+Our internet was slow all afternoon	Why didn't you answer my email?
+Our neighbours are moving to another city	Why is there a big truck outside the house next to yours?
+Our neighbours have a very loud dog	How do you sleep at your place?
+Our team won the game last night	Why are you so happy today?
+Please call my brother	Is there anyone we should contact for you?
+Please call my family	Is there anyone we should contact for you?
+Please close the door behind you	I'll leave you to rest now.
+Please put the dishes in the sink	I've finished eating. What should I do with my plate?
+Please remind me to call my mother	Is there anything you don't want to forget today?
+Please send me the photos from the party	I took loads of pictures on Saturday night.
+Please turn off the lights when you leave	I'm heading out now. Anything else?
+Please write your name at the top of the page	Here is the form. Where do I start?
+She always arrives a little early	Do you think your friend will be on time?
+She bought tickets for the late show	Are you two going to the cinema tonight?
+She found a wallet on the sidewalk	Why did your daughter go to the police station?
+She is studying for her final exams	Why haven't we seen your daughter lately?
+She keeps a small notebook in her pocket	How does your wife remember everything?
+She keeps all her receipts in a box	How does your mum do her taxes?
+She laughed at the end of the story	Did your daughter like the book you read to her?
+She left her umbrella on the bus	Why is your sister so wet?
+She ordered a book online yesterday	What's in the package that came for your mum?
+She painted the bedroom a light blue	Has your sister finished redecorating?
+She plays the piano beautifully	Is your daughter musical?
+She rides her bike to work in the summer	How does your wife get to the office?
+She sent me a postcard from Italy	Any word of your aunt while she's travelling?
+She speaks three languages fluently	How does your girlfriend manage in other countries?
+She ties her hair back when she cooks	Does your mum have any rules in the kitchen?
+She wrapped the present in brown paper	What did your sister do with the gift she bought?
+Thank you so much	Here, I brought you a little gift.
+Thank you very much	Here, I brought you a little gift.
+The airport was packed for the holidays	How was your trip home at Christmas?
+The baby finally fell asleep	Why is it so quiet in here?
+The bakery sells the best cinnamon rolls	Where should I get breakfast around here?
+The bank closes early on Saturdays	Can I deposit this cheque this afternoon?
+The birds were singing outside my window	What woke you up so early?
+The bridge was closed for repairs	Why did it take you so long to get here?
+The bus stop is across the street	Where can I catch a ride into town?
+The bus was crowded this morning	How was your commute today?
+The car needs new tires before winter	What did the mechanic say?
+The cat jumped onto the kitchen table	Why is there milk all over the floor?
+The children were playing in the park	Where were the kids all afternoon?
+The city is building a new bike lane	What's all that construction on Main Road?
+The clock in the hallway is five minutes fast	Are we late? It says ten past already.
+The coffee is too hot to drink	Why haven't you touched your cup?
+The coffee shop on the corner opens early	Where can I get breakfast before seven?
+The concert tickets sold out in minutes	Did you manage to get seats for the show?
+The doctor said I should rest for a week	What happened at your appointment?
+The dog barks every time someone knocks	Is your pet friendly with visitors?
+The elevator is out of order today	Why are you panting like that?
+The farmer sells eggs at the market	Where do you buy your groceries?
+The ferry crosses the bay every hour	How often can I get to the island?
+The fire alarm went off during lunch	Why was everyone standing outside the building?
+The flowers on the table are from the garden	Those are lovely. Where did you get them?
+The garden looks beautiful in the spring	What's your favourite part of the house?
+The grocery store is having a big sale	Why is the supermarket so busy?
+The hotel room had a view of the ocean	How was the place you stayed on holiday?
+The ice cream melted in the sun	Why is the little boy crying?
+The kettle is boiling on the stove	What's that whistling sound?
+The kids are excited about the field trip	Why are the children so noisy this morning?
+The kids built a fort out of blankets	What were the children up to while I was away?
+The lecture was surprisingly interesting	How was your class this morning?
+The library closes at nine on Fridays	How late can I study there tonight?
+The library has a quiet room upstairs	Is there somewhere I can work in peace?
+The light in the bathroom keeps flickering	Is there anything in the flat that needs fixing?
+The meeting has been moved to next week	Are we still getting together on Thursday?
+The mountain trail was steep and rocky	How was your hike?
+The movie theatre was almost empty	Was it busy at the cinema?
+The movie was longer than I expected	Why did you get home so late?
+The museum has a new exhibit about space	What should we do in town this weekend?
+The new bakery downtown is always busy	Where's that long queue I saw this morning?
+The office is on the third floor	Where do I go for my appointment?
+The orange juice is in the fridge	What can I have to drink with breakfast?
+The oven takes a while to heat up	Why isn't the dinner cooking yet?
+The paint is still wet on the fence	Can I lean my bike against the gate?
+The parking lot was completely full	Why are you so late?
+The pharmacy is next to the post office	Where can I get my prescription?
+The phone battery died in the middle of the call	Why did you hang up on me?
+The pizza arrived while we were watching the game	What did you have for dinner last night?
+The plane landed safely despite the wind	How was your flight?
+The printer is out of paper again	Why haven't you handed in the report?
+The puppy chewed one of my slippers	What happened to your house shoes?
+The restaurant was full so we went home	Did you have a nice evening out?
+The river was calm and very cold	How was your swim?
+The road is slippery after the rain	Is it safe to drive tonight?
+The roof leaks whenever it rains	Why is there a bucket in the corner?
+The sandwich was too big to finish	Why did you bring half your lunch back?
+The shirt shrank in the wash	Why don't you wear that top I gave you?
+The snow covered the whole town overnight	What was it like when you woke up?
+The soup needs a little more salt	How does the dinner taste?
+The soup tastes better the next day	Should I throw away the leftovers?
+The store ran out of bread by noon	Did you get everything on the shopping list?
+The storm knocked out the power	Why were you sitting in the dark last night?
+The streets were quiet early in the morning	What was the city like when you went out at six?
+The tea kettle whistled loudly	What was that noise from the kitchen?
+The teacher asked us to read the first chapter	What's your homework for tonight?
+The test was easier than I thought	How did your exam go?
+The train was late because of the snow	Why did you miss the meeting?
+The trains run less often on Sundays	Can I get home easily at the weekend?
+The view from the top was amazing	How was the climb?
+The waiter brought us the wrong order	How was the restaurant?
+The weather forecast says it will be sunny	Should I bring a raincoat tomorrow?
+The wind knocked over the garbage bins	Why is there rubbish across the drive?
+They adopted a puppy from the shelter	Any news about your neighbours?
+They are getting married in the fall	Have your friends set a date yet?
+They are planning a trip to the mountains	What are your parents doing this summer?
+They argued about which movie to watch	Why were the kids shouting last night?
+They opened a new park near the river	Where can I take the children to play?
+They painted a mural on the school wall	What did the students do for the art project?
+This app reads my lips and speaks for me	How do you chat with people when you can't use your voice?
+This app reads my lips and talks for me	How do you chat with people when you can't use your voice?
+This jacket is too warm for today	Why are you taking your coat off?
+Turn left at the second traffic light	How do I get to your house from here?
+We are having pasta for dinner tonight	What are you cooking this evening?
+We cleaned the garage on Sunday	What did you do at the weekend?
+We could hear music from the apartment next door	Why couldn't you sleep last night?
+We forgot to buy candles for the cake	Is everything ready for the birthday party?
+We got lost on the way to the airport	Why did you nearly miss your flight?
+We had a picnic by the lake	What did you do on Saturday afternoon?
+We need to buy a new vacuum cleaner	What's on your shopping list?
+We planted tomatoes in the backyard	What have you been doing in the garden?
+We ran out of milk this morning	Why are you drinking your coffee black?
+We saw a deer at the edge of the forest	Did you see anything interesting on your walk?
+We should leave before the traffic gets bad	What time should we set off?
+We should water the plants before we leave	Is there anything left to do for the holiday?
+We walked along the beach after dinner	What did you do on your last night by the sea?
+We watched old movies all afternoon	What did you do when it was raining yesterday?
+We watched the sunset from the hill	What did you do on your last evening there?
+Where is the bathroom	Is there anything you need?
+Where is the nearest bathroom	Is there anything you need?
+Yes, that sounds good to me	Shall we meet at eight then?
+Yes, that sounds great	Shall we meet at eight then?
