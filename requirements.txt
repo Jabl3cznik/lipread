@@ -1,7 +1,7 @@
 # Versions are pinned on purpose: newer torchvision removed read_video,
 # newer av removed AVError, and newer mediapipe removed mp.solutions.
 # All three break the lip-reading pipeline.
-torch==2.5.1
+torch==2.15.0
 torchvision==0.20.1
 torchaudio==2.5.1
 av==12.3.0
