@@ -1,5 +1,7 @@
 """Download the lip-reading model files (~1.2 GB) and check they are not damaged."""
 import hashlib
+import json
+import tempfile
 import os
 import sys
 import urllib.request
@@ -36,39 +38,72 @@ def progress(done, total):
         sys.stdout.flush()
 
 
-def download(url, dest):
-    tmp = dest + ".part"
-    with urllib.request.urlopen(url) as r, open(tmp, "wb") as f:
-        total = int(r.headers.get("Content-Length", 0))
-        done = 0
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
-            done += len(chunk)
-            progress(done, total)
-    print()
-    os.replace(tmp, dest)
+def config_digest(repo, name):
+    """Get the upstream Git blob ID for a small, non-LFS configuration file."""
+    url = f"https://huggingface.co/api/models/Amanvir/{repo}/tree/main"
+    with urllib.request.urlopen(url, timeout=30) as response:
+        for entry in json.load(response):
+            if entry["path"] == name and "lfs" not in entry:
+                return entry["oid"]
+    raise ValueError(f"No upstream digest for {repo}/{name}")
+
+
+def verified(path, want):
+    if len(want) == 64:
+        return sha256(path) == want
+    if len(want) != 40 or os.path.getsize(path) > 4 * 1024 * 1024:
+        return False
+    with open(path, "rb") as f:
+        data = f.read()
+    header = f"blob {len(data)}\0".encode()
+    if hashlib.sha1(header + data).hexdigest() != want:
+        return False
+    try:
+        config = json.loads(data)
+    except (ValueError, UnicodeError):
+        return False
+    return isinstance(config, dict) or (
+        isinstance(config, list) and len(config) == 3 and isinstance(config[2], dict)
+    )
+
+
+def download(url, dest, want):
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(dest), suffix=".part", delete=False) as f:
+        tmp = f.name
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
+            total = int(r.headers.get("Content-Length", 0))
+            done = 0
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+                done += len(chunk)
+                progress(done, total)
+        if not verified(tmp, want):
+            raise ValueError(f"Verification failed for {dest}. Check the source and retry.")
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def main():
-    os.chdir(HERE)
     for repo, name, folder, want in FILES:
+        folder = os.path.join(HERE, folder)
         os.makedirs(folder, exist_ok=True)
         dest = os.path.join(folder, name)
-        if os.path.exists(dest) and (want is None or sha256(dest) == want):
+        want = want or config_digest(repo, name)
+        if os.path.exists(dest) and verified(dest, want):
             print(f"OK (already there): {dest}")
             continue
         print(f"Downloading {dest} ...")
         base = repo if repo.startswith("https://") else f"{BASE}/{repo}/resolve/main"
-        download(f"{base}/{name}", dest)
-        if want and sha256(dest) != want:
-            os.remove(dest)
-            sys.exit(f"{dest} was damaged while downloading. Run this script again.")
+        download(f"{base}/{name}", dest, want)
         print(f"OK: {dest}")
     print("All model files are ready.")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, KeyError) as error:
+        sys.exit(f"Model installation failed: {error}")

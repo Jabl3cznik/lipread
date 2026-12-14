@@ -44,7 +44,7 @@ class AVSR(torch.nn.Module):
         self.odim = len(self.token_list)
 
         self.model = E2E(self.odim, self.train_args)
-        self.model.load_state_dict(torch.load(model_path, map_location=lambda storage, loc: storage))
+        self.model.load_state_dict(torch.load(model_path, weights_only=True, map_location=lambda storage, loc: storage))
         self.model.to(device=self.device).eval()
 
         self.beam_search = get_beam_search_decoder(self.model, self.token_list, rnnlm, rnnlm_conf, penalty, ctc_weight, lm_weight, beam_size)
