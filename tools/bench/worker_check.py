@@ -81,7 +81,7 @@ def run(self):
             time.sleep(1 / 25.0)
         self.again_take = again
         self.busy += 1
-        self.jobs.put((stamped, keys, again))
+        self.jobs.put((stamped, (keys, None), again))
         while self.busy:
             time.sleep(0.02)
         print(f"  {os.path.basename(os.path.dirname(c))}/{os.path.basename(c)}{' (F10)' if again else ''}: "
