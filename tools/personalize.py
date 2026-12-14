@@ -182,7 +182,7 @@ def load_items(cache_dir, ids_file, encode, model=None):
     for cid in open(ids_file).read().split():
         p = os.path.join(cache_dir, cid + ".pt")
         if os.path.exists(p):
-            d = torch.load(p, weights_only=False)
+            d = torch.load(p, weights_only=True)
             feats = d["feats"]
             if d.get("blocks", 3) != N_TRAINABLE_BLOCKS:  # cached at another cut point
                 model.eval()
@@ -329,7 +329,7 @@ def cmd_train(a):
         # blend with the original: keeps the general skill (one take of a new sentence) and most
         # of the personal gain; in tests (3 runs averaged, through the app) two takes went
         # 5.5% -> 4.7% words wrong and list words 65% -> 69%, one take 10.2% -> 12.6% (README)
-        tuned = torch.load(a.out, map_location="cpu", weights_only=False)
+        tuned = torch.load(a.out, map_location="cpu", weights_only=True)
         full = os.path.splitext(a.out)[0] + "_full.pth"
         torch.save(tuned, full)
         torch.save(blended(tuned, original, blend), a.out)
@@ -373,7 +373,7 @@ def cmd_shrink(a):
     original = load_pipeline().model.model.state_dict()
     for f in a.files:
         before = os.path.getsize(f)
-        part = PW.changed(torch.load(f, map_location="cpu", weights_only=False), original)
+        part = PW.changed(torch.load(f, map_location="cpu", weights_only=True), original)
         torch.save(part, f + ".tmp")
         os.replace(f + ".tmp", f)
         print(f"{f}: {before / 1e6:.0f} MB -> {os.path.getsize(f) / 1e6:.0f} MB ({len(part)} tuned tensors)")
@@ -391,7 +391,7 @@ def cmd_evaluate(a):
         p = os.path.join(a.cache_dir, cid + ".pt")
         if not os.path.exists(p):
             continue
-        d = torch.load(p, weights_only=False)
+        d = torch.load(p, weights_only=True)
         hyp = pipe.model.infer(d["video"])
         e, w = wer_counts(d["text"], hyp)
         tot_e += e; tot_w += w
@@ -454,7 +454,7 @@ def average_runs(a, runs):
         parts.append(a.out)
     a.blend, a.out = blend, out
     original = load_pipeline().model.model.state_dict()
-    sds = [PW.full(torch.load(p, map_location="cpu", weights_only=False), original) for p in parts]
+    sds = [PW.full(torch.load(p, map_location="cpu", weights_only=True), original) for p in parts]
     avg = {k: (sum(s[k] for s in sds) / len(sds)) if sds[0][k].is_floating_point() else sds[0][k] for k in sds[0]}
     for p in parts:
         os.remove(p)

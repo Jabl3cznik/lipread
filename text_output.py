@@ -1,3 +1,5 @@
+import re
+
 CLEANUP_PROMPT = (
     "You fix the output of a lip-reading model. The input is in all caps and may "
     "contain words that were misread because they look similar on the lips "
@@ -28,8 +30,7 @@ def tidy(text):
     text = text.strip()
     if not text:
         return ""
-    text = " " + text + " "
-    text = text.replace(" i ", " I ").replace(" i'", " I'").strip()
+    text = re.sub(r"\bi\b", "I", text)
     text = text[0].upper() + text[1:]
     if text[-1] not in ".?!":
         text += "."
