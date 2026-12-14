@@ -7,7 +7,7 @@ torchaudio==2.5.1
 av==12.3.0
 numpy==1.26.4
 mediapipe==0.10.20
-opencv-contrib-python==4.11.0.86
+opencv-contrib-python==5.1.0.95
 scipy
 scikit-image
 pillow
