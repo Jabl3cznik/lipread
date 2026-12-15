@@ -1,14 +1,36 @@
-# Recognition experiments
+# Benchmarks and experiments
 
-These are historical author-reported measurements. The original personal clips and profiles are not distributed. Results depend on speaker, vocabulary, equipment and training. Run commands from the repository root. See the [user guide](guide.md) for setup.
+This page records the experiments behind Lipread's design decisions: what was tried, how it was measured, and what was kept or dropped.
 
-## Test results
+> [!NOTE]
+> These are measurements reported by the author, not an independent evaluation. The personal clips and profiles used are not distributed, so some results cannot be reproduced from a fresh clone. Results depend heavily on the speaker, vocabulary, lighting, camera and tuning. Small test sets (tens of clips) carry differences of a few points that are within noise.
 
-Measured in this repository's development sessions on public webcam recordings
-(`eschmechel/stormhacks-lipread-recordings` on Hugging Face, 3 sessions, 2 people),
-GRID (`bekalemu/grid-corpus-compressed`, speaker s10) and Confusable-100.
-"WER" = share of words wrong; lower is better. All tests can be re-run with the
-tools in `tools/bench/` (see "Re-running the tests" at the end of this section).
+## Datasets and metric
+
+- **Webcam clips**: [`eschmechel/stormhacks-lipread-recordings`](https://huggingface.co/datasets/eschmechel/stormhacks-lipread-recordings) on Hugging Face, 238 silent sentence clips from 3 recording sessions of 2 people (persons A and B below).
+- **GRID**: [`bekalemu/grid-corpus-compressed`](https://huggingface.co/datasets/bekalemu/grid-corpus-compressed), mostly speaker s10, for fixed-grammar sentences, single words and letters.
+- **Confusable-100**: 100 words chosen to look alike on the lips.
+- **LRS3**: the model's original benchmark, for a sanity check.
+
+**WER** (word error rate) is the share of words read wrong; lower is better. Unless stated otherwise, timings are on a 4-core laptop CPU. All experiments can be re-run with the scripts in `tools/bench/`; see [Re-running the tests](#re-running-the-tests).
+
+## Contents
+
+- [Long statements and single words](#what-gets-long-statements-under-5-words-wrong-and-single-words-to-double)
+- [Phrasebook mode](#phrasebook-mode) and [personal tuning + phrasebook](#best-combination-personal-tuning--phrasebook)
+- [Single words, look-alike words and names](#single-words-look-alike-words-and-names)
+- [The personal sound library](#the-personal-sound-library-setup-recordings)
+- [Facing the camera from an angle](#facing-the-camera-from-an-angle-camera-beside-above-or-below) and [after the setup](#at-an-angle-after-the-setup-sound-library)
+- [Speed and unsure readings](#speed-and-unsure-readings)
+- [First letters](#first-letters-a-hint-that-removes-most-errors)
+- [Learned phrases](#learned-phrases-a-sentence-said-again-comes-out-the-same) and [learning from daily use](#learning-from-daily-use)
+- [Your own examples](#your-own-examples-commands-single-words)
+- [Single letters and spelling](#single-letters-and-spelling)
+- [Conversation context](#context-what-was-said-before)
+- [Tried without gain](#tried-in-this-round-without-gain)
+- [Re-running the tests](#re-running-the-tests)
+
+## Results
 
 ### What gets long statements under 5% words wrong, and single words to double
 
@@ -691,7 +713,7 @@ Keeping only the readings it was sure of is about as good as being told the true
 and better than keeping everything (the unsure readings are half wrong and taught it
 mistakes: F10 3.9% -> 5.5%). The gain is modest (one take: about 5 words fewer wrong on
 the 46 test clips) and was measured on one person. The app now keeps such clips (and the
-ones fixed with F10 or F8) and `tools\personalize.py daily <name>` tunes on them (Use, step 10).
+ones fixed with F10 or F8) and `tools\personalize.py daily <name>` tunes on them ([Personalization](personalization.md#learn-from-daily-use)).
 
 ### Your own examples (commands, single words)
 
@@ -752,11 +774,11 @@ What changed in the app (and is used by spelling, F7):
 - **Your own recordings of the alphabet** work twice: as own examples (matched as in
   "Your own examples") and as magnet reference. 3 recordings per letter: 43% -> 60%;
   10: 63% (20 gave no more on the dev speakers). This is the step that matters.
-- **Spelling words** (alpha, bravo, charlie...) are in the same list (`spelling.txt`), so
+- **Spelling words** (alpha, bravo, charlie...) are in the same list (`lipread/resources/spelling.txt`), so
   either can be mouthed. Having them there costs plain letters 1-4 points (58.6% vs
   60.0% straight on); delete the last form of each line to drop them.
 
-**A spelling model tuned on your own letters** (Use, step 7: 20 recordings per letter,
+**A spelling model tuned on your own letters** ([Personalization](personalization.md#spelling): 20 recordings per letter,
 `personalize.py auto` into `spell_model.pth`; used only while spelling, through
 `Recognizer.use_spell_reader`). Tested on 2 of the test speakers (s01, s07; 500 reads per
 cell, +-4 points), tuned like the app but with one run instead of three averaged (to save
@@ -788,7 +810,7 @@ reached 100%.
 
 **Spelling words are the likely way to 100%** (not measured). "papa" and "bravo", "delta" and "tango" look
 different on the lips. GRID has no spelling words, so how well they read could not be
-measured here. Record them (Use, step 7: `word_prompts.py spelling.txt --times 3 --last`)
+measured here. Record them ([Personalization](personalization.md#spelling): `word_prompts.py lipread/resources/spelling.txt --times 3 --last`)
 and check how well they read for **you** with
 `python tools/bench/spell_check.py` (each recording read as a new take, your other
 recordings as examples; per letter and per prompt). On GRID letters this tool gives
