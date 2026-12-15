@@ -1,0 +1,34 @@
+cff-version: 1.2.0
+message: "If you use Lipread in research, please cite it as below, and also cite the upstream works it builds on."
+type: software
+title: "Lipread: silent dictation by visual speech recognition"
+abstract: >-
+  A local desktop application that types English from silent lip movements recorded
+  with a webcam, with multi-take fusion, first-letter hints, spelling, personal tuning
+  and optional conversation context.
+authors:
+  - alias: Jabl3cznik
+repository-code: "https://github.com/Jabl3cznik/lipread"
+keywords:
+  - lip reading
+  - visual speech recognition
+  - accessibility
+  - silent speech interface
+references:
+  - type: software
+    title: Chaplin
+    authors:
+      - given-names: Amanvir
+        family-names: Parhar
+    repository-code: "https://github.com/amanvirparhar/chaplin"
+  - type: software
+    title: Auto-AVSR
+    authors:
+      - given-names: Pingchuan
+        family-names: Ma
+    repository-code: "https://github.com/mpc001/auto_avsr"
+  - type: software
+    title: ESPnet
+    authors:
+      - name: ESPnet contributors
+    repository-code: "https://github.com/espnet/espnet"

@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement to silent dictation.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is difficult today?
+      description: Describe the task you are trying to do and what gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+      description: Describe the outcome you would like, and how it could be tested.
+    validations:
+      required: true
+  - type: textarea
+    id: considerations
+    attributes:
+      label: Privacy and accessibility considerations
+      description: Anything that affects privacy, consent or accessibility. Please leave out personal medical details.

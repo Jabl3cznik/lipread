@@ -1,5 +1,22 @@
-# Community expectations
+# Code of conduct
 
-Be constructive and specific. Respect different communication abilities and allow time for replies. Provide text descriptions of visual examples. Never pressure someone to share their face, voice or medical information.
+Lipread is an accessibility project. People who take part may communicate differently, use assistive technology, or have health conditions they do not wish to discuss. We want everyone to be able to take part comfortably.
 
-Harassment, discrimination, threats and sharing private information without consent are unacceptable. Report abuse through GitHub's reporting tools. Maintainers may remove content or restrict participation to protect contributors.
+## Expected behavior
+
+- Be constructive, specific and kind.
+- Respect different ways of communicating, and allow people time to reply.
+- Describe images and videos in text, so that everyone can follow.
+- Respect privacy: never pressure anyone to share their face, voice, recordings or medical information.
+
+## Unacceptable behavior
+
+- Harassment, discrimination, insults or threats.
+- Sharing someone's private information, recordings or images without their consent.
+- Sustained disruption of discussions.
+
+## Reporting and enforcement
+
+Report problems through GitHub's [reporting tools](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam). Reports are handled confidentially.
+
+Maintainers may edit or remove content, and may temporarily or permanently restrict participation, to keep the community safe. This code applies to all project spaces, including issues, pull requests and discussions.
