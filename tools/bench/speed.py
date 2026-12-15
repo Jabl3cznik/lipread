@@ -40,7 +40,7 @@ def quantize(rec, encoder=False):
 
 
 def make(variant):
-    from recognizer import Recognizer, LM, CTC_WEIGHT, LM_WEIGHT
+    from lipread.recognizer import Recognizer, LM, CTC_WEIGHT, LM_WEIGHT
     from pipelines.model import get_beam_search_decoder
     rec = Recognizer(int8=False)
     beam = 40

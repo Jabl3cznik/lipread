@@ -28,8 +28,8 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
 os.chdir(ROOT)
 from lib import norm, edit_distance  # noqa: E402
-import lipread_app as APP  # noqa: E402
-import enrollment  # noqa: E402
+from lipread import app as APP  # noqa: E402
+from lipread import enrollment  # noqa: E402
 
 PAD = 4  # frames around a cut word, as in the word tests
 
@@ -168,7 +168,7 @@ def main():
         f"{len({w for _, w in wpaths})} words")
 
     # the setup's sound library (the app does this when the setup ends)
-    from recognizer import Recognizer
+    from lipread.recognizer import Recognizer
     rec0 = Recognizer(reference_clips=[r[1] for r in csv_rows(prof)])
     (_, s) = timed(APP.build_library, a.name, rec0)
     log(f"sound library built in {s:.0f} s")

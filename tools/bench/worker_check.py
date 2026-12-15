@@ -50,8 +50,8 @@ sys.modules["pynput"] = types.ModuleType("pynput")
 sys.modules["pynput"].keyboard = kb
 sys.modules["pynput.keyboard"] = kb
 
-import lipread_app as APP  # noqa: E402
-import recognizer as R  # noqa: E402
+from lipread import app as APP  # noqa: E402
+from lipread import recognizer as R  # noqa: E402
 import turn_face as T  # noqa: E402
 
 user = sys.argv[sys.argv.index("--user") + 1] if "--user" in sys.argv else "angA_0_0"
@@ -70,7 +70,7 @@ def run(self):
     for i, c in enumerate(clips + clips[-1:]):
         again = i == len(clips)
         if self.context is not None and i < len(partner) and partner[i]:
-            import context as CX
+            from lipread import context as CX
             self.context.add(CX.PARTNER, partner[i])  # as if --listen had heard it
         frames = T.read_app_frames(c)
         t0 = time.time()
@@ -121,7 +121,7 @@ def run_spell(self):
 
 
 if "--ctx-weight" in sys.argv:  # try the re-ranking with another weight than context.py's
-    import context as CX
+    from lipread import context as CX
     CX.WEIGHT = float(sys.argv[sys.argv.index("--ctx-weight") + 1])
 APP.CONTEXT_WITHOUT_LISTEN = CONTEXT  # the --partner lines stand in for --listen
 APP.App.run = run_spell if "--spell" in sys.argv else run

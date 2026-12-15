@@ -1,7 +1,7 @@
-# Lipread installer for Windows. Run by double-clicking INSTALL.bat.
+# Lipread installer for Windows. Run it by double-clicking INSTALL.bat in the repository root.
 # Safe to run again: steps that are already done are skipped.
 $ErrorActionPreference = "Stop"
-$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $Root
 
 function Step($text) { Write-Host "`n== $text" -ForegroundColor Cyan }
@@ -39,7 +39,7 @@ if ($LASTEXITCODE -ne 0) {
 if ($LASTEXITCODE -ne 0) { throw "Dependency check failed. Check the errors above and rerun INSTALL.bat." }
 
 Step "3/4 Downloading the lip-reading model (~1.2 GB)"
-.venv\Scripts\python.exe download_models.py
+.venv\Scripts\python.exe -m lipread.download
 if ($LASTEXITCODE -ne 0) { Read-Host "Download failed. Press Enter to close"; exit 1 }
 
 Step "4/4 Creating the 'Start Lipread' shortcut on your Desktop"
@@ -47,7 +47,7 @@ $desktop = [Environment]::GetFolderPath("Desktop")
 @"
 @echo off
 cd /d "$Root"
-.venv\Scripts\python.exe lipread_app.py %*
+.venv\Scripts\python.exe -m lipread %*
 pause
 "@ | Set-Content -Encoding ASCII "$desktop\Start Lipread.bat"
 

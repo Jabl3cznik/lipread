@@ -1,22 +1,12 @@
-"""Silent dictation from lip movements.
+"""Type by mouthing words to a webcam.
 
-Press the hotkey (F9 by default), mouth a sentence, press it again.
-The text is typed wherever your cursor is. Not right? Press F10, mouth the SAME
-thing again, press F10: both takes are read together and the typed text is
-replaced (2 takes: 10.2% -> 7.1% words wrong in tests, 3 takes: 14.0% -> 4.6%).
+Press F9, mouth a sentence, then press F9 again: the text is typed at the cursor.
+F10 records another take of the same sentence and replaces the text, F8 takes the
+first letter of each word as a hint, F7 toggles spelling, and Q in the camera
+window quits. See docs/usage.md and docs/configuration.md.
 
-Based on Chaplin (https://github.com/amanvirparhar/chaplin, MIT license),
-with these changes:
-  * records at the full camera resolution instead of 213x160 pixels,
-    and without heavy JPEG compression
-  * re-times every recording to exactly 25 frames per second, the rate the
-    model was trained on (Chaplin recorded 16 fps and fed it in as if it were 25)
-  * shows a live lighting / distance / angle check before you record
-  * the AI text cleanup (Ollama) is optional and off by default: in tests on
-    100 sentences it changed accuracy by only 0.2 points and sometimes deleted
-    correct words; split compound words ("some one") are joined by a rule instead
-  * default hotkey is F9, because pressing Alt alone opens the menu bar in
-    many Windows programs (e.g. Notepad) and the typed text then goes to the menu
+Based on Chaplin (https://github.com/amanvirparhar/chaplin, MIT license); see
+NOTICE.md and docs/changes-from-chaplin.md.
 """
 from contextlib import ExitStack
 import os
@@ -29,12 +19,11 @@ import time
 import cv2
 import numpy as np
 
-from app_config import build_parser
-from recording import MIN_SECONDS, MODEL_FPS, retime_to_fps, write_clip
-from reader_setup import make_recognizer, build_library
-from text_output import Cleanup, tidy
-
-HERE = os.path.dirname(os.path.abspath(__file__))
+from lipread import ROOT, __version__
+from lipread.cli import build_parser
+from lipread.reader_setup import build_library, make_recognizer
+from lipread.recording import MIN_SECONDS, retime_to_fps, write_clip
+from lipread.text_output import Cleanup
 
 
 # ----------------------------------------------------------------------------
@@ -49,7 +38,7 @@ class FaceCheck:
     narrower, and "Move closer" would be the wrong advice.
 
     Thresholds come from straight-on recordings turned to other angles
-    (tools/bench/angle_sweep.py, tools/bench/check_calib.py; README "Facing the camera from an angle"):
+    (tools/bench/angle_sweep.py, tools/bench/check_calib.py; docs/benchmarks.md, "Facing the camera from an angle"):
       turn = |nose x - eye middle x| / eye distance: 0.05 straight on, 0.17 with the
              camera 15 deg to the side, 0.28 at 30, 0.40 at 45. Words wrong (one take):
              16% straight on, 15% at 15, 23% at 30, 56% at 45 (35% turned back).
@@ -148,7 +137,7 @@ class LiveFaces:
         return self.n
 
     def _run(self):
-        import face_turn
+        from lipread import face_turn
         while True:
             key, gray = self.q.get()
             rgb = mesh = None
@@ -179,7 +168,7 @@ class LiveFaces:
                 if all(k in self.found for k in keys):
                     break
             time.sleep(0.01)
-        import recognizer
+        from lipread import recognizer
         with self.lock:
             out = [self.found.get(k, "missing") for k in keys]
             meshes = [self.meshes[k] for k in sorted(set(keys)) if k in self.meshes]
@@ -272,12 +261,12 @@ def setup_context(args, rec):
         if getattr(args, "topic", None):
             print("--topic is used only together with --listen (alone it did not help pick the words).")
         return None, None
-    import context as CX
+    from lipread import context as CX
     ctx = CX.Context(topic=getattr(args, "topic", None) if CX.USE_TOPIC else None,
                      own=CX.USE_OWN, partner_lines=CX.PARTNER_LINES)
     listener = None
     if args.listen:
-        import listen
+        from lipread import listen
         try:
             listener = listen.Listener(lambda t: ctx.add(CX.PARTNER, t), model=args.listen_model).start()
             print("Listening: what the other person says is written down (never saved) and used as context.")
@@ -304,7 +293,7 @@ class App:
         self.args = args
         print("Loading lip-reading model ...")
         self.rec = make_recognizer(args)
-        import enrollment
+        from lipread import enrollment
         self.enroll = None
         if not args.record and (args.setup or (enrollment.status(args.user) == "new" and not args.skip_setup)):
             self.enroll = enrollment.Enrollment(args.user)
@@ -332,7 +321,7 @@ class App:
         # mouth crop and visual front-end while recording (live_reader.py); needs LiveFaces
         self.live = None
         if self.faces and not getattr(args, "no_live_crop", False) and not self.rec.mirror:
-            import live_reader
+            from lipread import live_reader
             self.live = live_reader.LiveEncoder(self.rec, self.faces)
         self.jobs = queue.Queue()
         self.busy = 0
@@ -345,12 +334,12 @@ class App:
         # learn from daily use: well-read clips are kept to tune on later (daily.py)
         self.daily = None
         if not args.record and not args.list and getattr(args, "daily", False):
-            import daily
-            from recognizer import UNSURE
+            from lipread import daily
+            from lipread.recognizer import UNSURE
             self.daily = daily.DailyClips(args.user, UNSURE)
         if getattr(args, "letters_key", None) and not args.record and not args.list:
             keys[args.letters_key] = self.toggle_letters
-        # F7: spelling - one letter per recording, typed with no space (spelling.txt)
+        # F7: spelling - one letter per recording, typed with no space (resources/spelling.txt)
         self.spelling, self.spelled, self.last_spelled = False, "", ""
         if getattr(args, "spell_key", None) and not args.record and not args.list and self.rec.spelling:
             keys[args.spell_key] = self.toggle_spell
@@ -529,7 +518,7 @@ class App:
         print(f"Saved {self.rec_index}/{len(self.sentences)}")
 
     def _daily_hint(self, kept):
-        import daily
+        from lipread import daily
         if kept >= daily.HINT_EVERY and not self.daily.hinted:
             self.daily.hinted = True
             msg = (f"{kept} well-read clips kept since the last tuning - to learn from them, close the app "
@@ -538,7 +527,7 @@ class App:
             self.say(f"{kept} new clips to learn from - see the console", 5)
 
     def _finish_setup(self):
-        import enrollment
+        from lipread import enrollment
         print("\nSetup finished. Checking how well each sound is read (this takes a few minutes)...")
         report = enrollment.make_report(self.args.user, self.rec)
         print("\n" + report + "\n")
@@ -587,7 +576,7 @@ class App:
                             else (None, None))
                 # mouth crop and front-end done while recording: only when the reader would
                 # not turn the face back to the front (it re-renders the clip for that)
-                import recognizer as R
+                from lipread import recognizer as R
                 enc = None
                 if live and lms is not None and (
                         not self.rec.frontalize or (yaw is not None and abs(yaw) < R.FRONT_MIN_YAW - R.YAW_SKIP_MARGIN)):
@@ -602,7 +591,7 @@ class App:
                 note = f"  [{self.rec.source}]" if from_book else ""
                 takes = f"  [{len(self.rec.takes)} takes]" if again else ""
                 print(f"RAW: {raw}\nTYPED: {text}{note}{takes}   ({time.time() - t:.1f}s)")
-                from recognizer import UNSURE
+                from lipread.recognizer import UNSURE
                 conf = getattr(self.rec, "confidence", None)
                 if conf is not None and conf < UNSURE and not from_book and self.args.again_key:
                     key = self.args.again_key.strip("<>").upper()
@@ -622,7 +611,7 @@ class App:
                     self.keyboard.type(text + " ")
                     self.last_typed = text + " "
                     if self.context:  # what you said is context for what you say next
-                        import context as CX
+                        from lipread import context as CX
                         (self.context.replace_last_own(text) if again else self.context.add(CX.OWN, text))
                     # learned phrases: F10 means the last reading was wrong, so a text first
                     # learned from it is dropped; the new reading is remembered
@@ -754,15 +743,15 @@ class App:
 
 
 def main():
-    args = build_parser(__doc__).parse_args()
+    args = build_parser(__doc__, version=__version__).parse_args()
 
-    os.chdir(HERE)
-    sys.path.insert(0, HERE)
+    os.chdir(ROOT)
+    sys.path.insert(0, ROOT)
     if not os.path.isfile(os.path.join("benchmarks", "LRS3", "models", "LRS3_V_WER19.1", "model.pth")):
-        sys.exit("Model files are missing. Run:  python download_models.py")
+        sys.exit("Model files are missing. Run:  python -m lipread.download")
 
     if args.report:
-        import enrollment
+        from lipread import enrollment
         rec = make_recognizer(args, phrases=False)
         print(enrollment.make_report(args.user, rec))
         build_library(args.user, rec)

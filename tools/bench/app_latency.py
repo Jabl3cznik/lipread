@@ -49,7 +49,7 @@ sys.modules["pynput"] = types.ModuleType("pynput")
 sys.modules["pynput"].keyboard = kb
 sys.modules["pynput.keyboard"] = kb
 
-import lipread_app as APP  # noqa: E402
+from lipread import app as APP  # noqa: E402
 import turn_face as T  # noqa: E402
 from lib import norm, edit_distance  # noqa: E402
 
@@ -125,7 +125,7 @@ def run(self):
 diffs = []
 if "--check" in sys.argv:  # live encoder output vs the same frames cropped and encoded at once
     app_opts.remove("--check")
-    import live_reader as LR
+    from lipread import live_reader as LR
     _finish = LR.LiveEncoder.finish
 
     def finish(self, s, picked, landmarks, n_frames):

@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 from scipy.spatial import Delaunay
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+from lipread import ROOT
 
 _MESH = None
 CULL = False  # drop face triangles that turned away (leaves a jagged far cheek edge)

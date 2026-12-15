@@ -4,9 +4,9 @@ N times, in a shuffled order (so the same word is never recorded twice in a row)
   python tools/word_prompts.py words.txt [--times 20] > data/word_prompts.txt
   START.bat --record data/word_prompts.txt
 
-Lists with other ways of writing an item ('b = b | bee | bravo', spelling.txt): the item
-name is prompted, or with --last its last form (in spelling.txt the spelling word), e.g.
-  python tools/word_prompts.py spelling.txt --times 3 --last > data/spell_prompts.txt
+Lists with other ways of writing an item ('b = b | bee | bravo', lipread/resources/spelling.txt): the item
+name is prompted, or with --last its last form (there, the spelling word), e.g.
+  python tools/word_prompts.py lipread/resources/spelling.txt --times 3 --last > data/spell_prompts.txt
 The recordings also count as your own examples (list mode and spelling).
 
 On GRID, tuning on ~22 recordings of each letter raised one-take accuracy on the

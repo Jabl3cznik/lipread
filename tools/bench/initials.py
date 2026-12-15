@@ -31,7 +31,7 @@ def initials(words):
 
 def main():
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
-    from recognizer import Recognizer
+    from lipread.recognizer import Recognizer
     rec = Recognizer()
     d = json.load(open("data/bench/nbest_webcam_base.json"))
     ids = sorted(d)
@@ -81,7 +81,7 @@ def report(d, res):
 def takes():
     """Person A's 23 test sentences, two takes each (F10) read with the first letters."""
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
-    from recognizer import Recognizer
+    from lipread.recognizer import Recognizer
     rec = Recognizer()
     d = json.load(open("data/bench/nbest_webcam_base.json"))
     by = {}

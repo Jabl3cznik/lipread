@@ -4,9 +4,9 @@
   python tools/bench/spell_check.py --grid s01      # check the tool on GRID letter clips
 
 Record the alphabet first, a few times (Use, step 7):
-  tools/word_prompts.py spelling.txt --times 3 [--last] > data/spell_prompts.txt
+  tools/word_prompts.py lipread/resources/spelling.txt --times 3 [--last] > data/spell_prompts.txt
   START.bat --record data/spell_prompts.txt
-Every recording whose text is a letter or a spelling word (spelling.txt) is read as the
+Every recording whose text is a letter or a spelling word (lipread/resources/spelling.txt) is read as the
 app would read a new take of it: your other recordings are the own examples and, with
 your setup clips, the magnet reference (leave-one-out: the recording itself is not
 used). Prints how many were read right, per prompt (e.g. "b" vs "bravo") and in total.
@@ -45,15 +45,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--user", default="default")
     ap.add_argument("--manifest", default=os.path.join("data", "my_recordings", "manifest.tsv"))
-    ap.add_argument("--spelling", default="spelling.txt")
+    ap.add_argument("--spelling", default="lipread/resources/spelling.txt")
     ap.add_argument("--weights", help="read with this model (default: the one the app spells with)")
     ap.add_argument("--grid", help="a GRID speaker (tools/bench/letters.py cut): check the tool")
     a = ap.parse_args()
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
-    import enrollment
+    from lipread import enrollment
     import glob
-    import scoring
-    import recognizer as R
+    from lipread import scoring
+    from lipread import recognizer as R
     prof = enrollment.profile_dir(a.user)
     # the model the app spells with: spell_model.pth (tuned on your alphabet) if there is one
     weights = a.weights or next((w for w in (os.path.join(prof, "spell_model.pth"), os.path.join(prof, "model.pth"))

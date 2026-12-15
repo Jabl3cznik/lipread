@@ -123,5 +123,5 @@ def vectorize(beam_search):
     loops), with the exact stop set up above. LIPREAD_VSEARCH=0 turns it off."""
     if os.environ.get("LIPREAD_VSEARCH", "1") == "0":
         return False
-    import fast_search
+    from lipread import fast_search
     return fast_search.install(beam_search, kv_cache=os.environ.get("LIPREAD_KV", "1") != "0")

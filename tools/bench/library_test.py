@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
 from lib import Models, video_input  # noqa: E402
 from soundlib import pick_library  # noqa: E402
-import sound_library as SL  # noqa: E402
+from lipread import sound_library as SL  # noqa: E402
 
 
 def confusions(npz, vocab=None):

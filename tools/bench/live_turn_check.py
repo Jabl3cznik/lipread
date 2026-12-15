@@ -1,4 +1,4 @@
-"""Does the turn angle measured while recording (lipread_app.LiveFaces: face mesh on every
+"""Does the turn angle measured while recording (lipread.app.LiveFaces: face mesh on every
 5th camera frame) give the same turn decision as the reader's own check on the written
 clip (recognizer.to_front)?
 
@@ -15,8 +15,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..")))
 os.chdir(os.path.abspath(os.path.join(HERE, "..", "..")))
 import numpy as np, cv2
-import recognizer as R, face_turn as F
-import lipread_app as APP
+from lipread import recognizer as R, face_turn as F
+from lipread import app as APP
 
 live = F.new_face_mesh()
 

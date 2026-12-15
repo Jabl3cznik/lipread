@@ -13,7 +13,7 @@ import torch.nn.functional as F
 import os
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-from sound_library import PHONES, word_phones, phones  # noqa: E402,F401
+from lipread.sound_library import PHONES, word_phones, phones  # noqa: E402,F401
 
 
 def pick_library(rows, n=44, min_each=3):

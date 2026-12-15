@@ -2,7 +2,7 @@
 
   python tools/bench/check_calib.py <ids file> [--n 12] [--conds "0,0 15,0 0,-20"]
 
-Turns straight-on clips to other angles (face_turn.py) and runs lipread_app.FaceCheck
+Turns straight-on clips to other angles (face_turn.py) and runs lipread.app.FaceCheck
 over each turned clip as the app does (every 5th frame, fresh history per clip).
 Prints, per angle, the median of the two ratios FaceCheck judges the angle on
 (turn = |nose x - eye middle x| / eye distance, tilt = (mouth y - nose y) /
@@ -21,7 +21,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
 os.chdir(os.path.join(HERE, "..", ".."))
 import turn_face as T  # noqa: E402
-import lipread_app as APP  # noqa: E402
+from lipread import app as APP  # noqa: E402
 
 ids = [l.strip() for l in open(sys.argv[1]) if l.strip()]
 n = int(sys.argv[sys.argv.index("--n") + 1]) if "--n" in sys.argv else 12

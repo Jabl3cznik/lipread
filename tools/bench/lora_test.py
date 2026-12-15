@@ -20,7 +20,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import angle_library as AL  # noqa: E402  (chdirs to the repo)
-import enrollment  # noqa: E402
+from lipread import enrollment  # noqa: E402
 
 OUT = "data/bench/lora_test.json"
 

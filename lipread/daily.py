@@ -7,7 +7,7 @@ data/profiles/<user>/daily/ - unless it was a single take the app was unsure abo
 
 In tests (person A, tools/bench/daily_learn.py) adding 39 such clips to the setup
 recordings took one take from 12.2% to 10.2% words wrong, F10 3.9% -> 3.9%, list words
-69% -> 70% (README, "Learning from daily use").
+69% -> 70% (docs/benchmarks.md, "Learning from daily use").
 """
 import os
 import shutil
@@ -18,7 +18,7 @@ HINT_EVERY = 30     # new clips before the app suggests tuning again
 
 
 def folder(user):
-    import enrollment
+    from lipread import enrollment
     return os.path.join(enrollment.profile_dir(user), "daily")
 
 

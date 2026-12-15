@@ -1,7 +1,7 @@
 # Spelling inside dictation (F7): one item per letter. Each letter can be mouthed as its
 # name or as its spelling word (alpha, bravo, ...); the words look clearly different on
 # the lips, the names b/p, d/t, c/z do not. Format: letter = way of writing | another ...
-# (the last form is the spelling word: tools/word_prompts.py spelling.txt --last)
+# (the last form is the spelling word: tools/word_prompts.py lipread/resources/spelling.txt --last)
 a = a | ay | alfa | alpha
 b = b | bee | be | bravo
 c = c | see | sea | charlie

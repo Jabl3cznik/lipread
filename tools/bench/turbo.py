@@ -36,7 +36,7 @@ def text_of(c):
 
 
 def prep(n=60):
-    from recognizer import Recognizer
+    from lipread.recognizer import Recognizer
     ids = sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(DS, "*.mkv")))
     step = max(len(ids) // n, 1)
     one = ids[::step][:n]
@@ -65,7 +65,7 @@ def prep(n=60):
 
 
 def make_rec():
-    from recognizer import Recognizer
+    from lipread.recognizer import Recognizer
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
     return Recognizer()
 
@@ -160,7 +160,7 @@ def profile():
             wrap(d, "forward_one_step", "search.decoder")
         elif k == "lm":
             wrap(d.encoder, "forward_one_step", "search.lm")
-    import fast_search
+    from lipread import fast_search
     wrap(fast_search, "_ctc_score", "search.ctc")
     from espnet.nets.ctc_prefix_score import CTCPrefixScoreTH
     orig = CTCPrefixScoreTH.__call__
@@ -198,8 +198,8 @@ def pixels(n=120):
     clips; face points found per frame as LiveFaces finds them."""
     import tempfile
     import turn_face as T
-    import live_reader as LR
-    import lipread_app as APP
+    from lipread import live_reader as LR
+    from lipread import app as APP
     from pipelines.detectors.mediapipe.detector import LandmarksDetector
     import cv2
     rec = make_rec()

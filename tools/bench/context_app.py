@@ -110,7 +110,7 @@ def cmd_tts():
 
 
 def cmd_whisper(model):
-    from listen import Listener
+    from lipread.listen import Listener
     L = json.load(open(os.path.join(AUDIO, "lines.json")))
     lis = Listener(lambda t: None, model=model).load()
     res, errs, words, dropped, secs = {}, {}, {}, {}, {}
@@ -144,8 +144,8 @@ def text_of(c):
 
 def cmd_read(reader, int8):
     import torch
-    import context as C
-    from recognizer import Recognizer
+    from lipread import context as C
+    from lipread.recognizer import Recognizer
     from fast_check import clips, CROPS
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
     A, B, pairs = clips()
@@ -244,7 +244,7 @@ def boot(ea, eb, n_words, n=2000):
 
 
 def cmd_eval():
-    import context as C
+    from lipread import context as C
     for f in sorted(os.listdir(OUT)):
         if not f.startswith("read_"):
             continue

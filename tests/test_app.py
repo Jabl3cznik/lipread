@@ -11,10 +11,11 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-import daily
-import download_models as models
-import lipread_app as app
-from app_config import build_parser
+from lipread import daily
+from lipread import download as models
+from lipread import app
+from lipread.cli import build_parser
+from lipread.text_output import tidy
 
 
 class AppTests(unittest.TestCase):
@@ -31,15 +32,15 @@ class AppTests(unittest.TestCase):
 
     def test_profile_learning_requires_opt_in(self):
         parser = build_parser("test")
-        with tempfile.TemporaryDirectory() as root, patch("enrollment.profile_dir", return_value=root), \
-                patch.dict("sys.modules", recognizer=Mock()) as modules:
+        with tempfile.TemporaryDirectory() as root, patch("lipread.enrollment.profile_dir", return_value=root), \
+                patch.dict("sys.modules", {"lipread.recognizer": Mock()}) as modules:
             for flags in ([], ["--learn"]):
                 app.make_recognizer(parser.parse_args(["--spell-key", ""] + flags))
-                learned = modules["recognizer"].Recognizer.call_args.kwargs["learned"]
+                learned = modules["lipread.recognizer"].Recognizer.call_args.kwargs["learned"]
                 self.assertEqual(learned, str(Path(root, "learned.txt")) if flags else None)
 
     def test_uncertain_daily_clip_is_dropped(self):
-        with tempfile.TemporaryDirectory() as root, patch("daily.folder", return_value=root):
+        with tempfile.TemporaryDirectory() as root, patch("lipread.daily.folder", return_value=root):
             clips = daily.DailyClips("test", 0.5)
             path = Path(root, "clip.mp4")
             path.write_bytes(b"fixture")
@@ -99,9 +100,9 @@ class AppTests(unittest.TestCase):
         keyboard.Listener.return_value.stop.assert_called_once()
 
     def test_tidy(self):
-        self.assertEqual(app.tidy(" I saw SOME ONE "), "I saw someone.")
-        self.assertEqual(app.tidy("   "), "")
-        self.assertEqual(app.tidy("can i?"), "Can I?")
+        self.assertEqual(tidy(" I saw SOME ONE "), "I saw someone.")
+        self.assertEqual(tidy("   "), "")
+        self.assertEqual(tidy("can i?"), "Can I?")
 
 
 class DownloadTests(unittest.TestCase):

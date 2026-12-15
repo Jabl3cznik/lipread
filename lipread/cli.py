@@ -1,8 +1,12 @@
 import argparse
 
 
-def build_parser(description):
-    ap = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
+def build_parser(description, version=None):
+    """Command-line options of the app. Keep docs/configuration.md in step with this list."""
+    ap = argparse.ArgumentParser(prog="lipread", description=description,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    if version:
+        ap.add_argument("--version", action="version", version=f"%(prog)s {version}")
     ap.add_argument("--hotkey", default="<f9>", help="pynput hotkey, e.g. <f9>, <alt>, <ctrl>+<alt>+l")
     ap.add_argument("--again-key", default="<f10>",
                     help="record another take of the last utterance; all takes are read together and the "

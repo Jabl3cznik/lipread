@@ -29,7 +29,7 @@ sys.path.insert(0, HERE)
 os.chdir(HERE)
 torch.set_num_threads(os.cpu_count() or 4)
 
-import profile_weights as PW  # noqa: E402
+from lipread import profile_weights as PW  # noqa: E402
 
 CONFIG = "configs/LRS3_V_WER19.1.ini"
 N_TRAINABLE_BLOCKS = 3  # last encoder blocks that are tuned
@@ -129,7 +129,7 @@ def cmd_prepare(a):
     rows = [l.rstrip("\n").split("\t") for l in open(a.manifest, encoding="utf-8") if l.strip()]
     have_ffmpeg = shutil.which("ffmpeg") is not None
     if not have_ffmpeg:
-        print("ffmpeg not found: using videos as they are (fine for clips from lipread_app.py --record, "
+        print("ffmpeg not found: using videos as they are (fine for clips from lipread --record, "
               "which are already 25 fps)")
     with tempfile.TemporaryDirectory() as td:
         for cid, path, text in rows:
@@ -147,7 +147,7 @@ def cmd_prepare(a):
                 if not getattr(a, "no_turn_back", False):
                     # a face seen from the side is turned back to the front, as when reading
                     # (recognizer.to_front), so the model is tuned on the faces it will read
-                    from recognizer import to_front
+                    from lipread.recognizer import to_front
                     tmp, front, yaw = to_front(tmp)
                     if front:
                         print(f"  {cid}: face turned {yaw:.0f} deg, turned back to the front")
@@ -328,7 +328,7 @@ def cmd_train(a):
     if blend < 1:
         # blend with the original: keeps the general skill (one take of a new sentence) and most
         # of the personal gain; in tests (3 runs averaged, through the app) two takes went
-        # 5.5% -> 4.7% words wrong and list words 65% -> 69%, one take 10.2% -> 12.6% (README)
+        # 5.5% -> 4.7% words wrong and list words 65% -> 69%, one take 10.2% -> 12.6% (docs/benchmarks.md)
         tuned = torch.load(a.out, map_location="cpu", weights_only=True)
         full = os.path.splitext(a.out)[0] + "_full.pth"
         torch.save(tuned, full)
@@ -346,8 +346,8 @@ def cmd_daily(a):
 
     Tuned as the setup is (visual part only, 3 runs averaged, 70/30 blend): in tests that
     is what gained (person A: one take 12.2% -> 10.2% words wrong with 39 daily clips)."""
-    import daily
-    import enrollment
+    from lipread import daily
+    from lipread import enrollment
     prof = enrollment.profile_dir(a.user)
     rows = []
     setup = os.path.join(prof, "manifest.tsv")
@@ -415,7 +415,7 @@ def cmd_auto(a):
     # Setup recordings (a word and a sentence per sound) mix many single words with the
     # sentences. Tuning the whole model on that mix never improved on the check sentences
     # in tests (it kept the untuned model); tuning only the visual encoder did: single
-    # words 65% -> 75% right (README, "Sound library").
+    # words 65% -> 75% right (docs/benchmarks.md, "The personal sound library").
     if getattr(a, "blend", None) is None:  # setup / sentence recordings: blend; word lists: keep full strength
         a.blend = 0.7 if len(sentences) >= 20 else 1.0
     words_share = 1 - len(sentences) / max(len(ids), 1)
@@ -443,7 +443,7 @@ def average_runs(a, runs):
     """Train `runs` times (seeds 0..runs-1) and average the weights. With ~90 setup clips one
     run is a lottery: three seeds gave 10.2% / 10.6% / 12.2% (another split: 10.2% / 11.0%
     / 13.4%) words wrong on the same test; the average of the three weights reads like a
-    typical run (10.2%), so nobody gets the unlucky one (README, "Sound library")."""
+    typical run (10.2%), so nobody gets the unlucky one (docs/benchmarks.md, "The personal sound library")."""
     blend, out = a.blend, a.out
     stem = os.path.splitext(out)[0]
     parts = []
@@ -485,7 +485,7 @@ def main():
     for p in (tr, au, dl):
         p.add_argument("--epochs", type=int, default=15); p.add_argument("--lr", type=float, default=5e-5)
         p.add_argument("--ctc-weight", type=float, default=0.1); p.add_argument("--patience", type=int, default=3)
-        p.add_argument("--spm", default="benchmarks/spm/unigram5000.model", help="tokenizer (downloaded by download_models.py)")
+        p.add_argument("--spm", default="benchmarks/spm/unigram5000.model", help="tokenizer (downloaded by python -m lipread.download)")
         p.add_argument("--blocks", type=int, default=3, help="how many of the last encoder blocks to tune")
         p.add_argument("--seed", type=int, default=0, help="random seed (training order)")
         p.add_argument("--blend", type=float, default=None,

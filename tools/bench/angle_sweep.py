@@ -29,7 +29,7 @@ os.chdir(ROOT)
 import torch  # noqa: E402
 from lib import norm, edit_distance  # noqa: E402
 import turn_face as T  # noqa: E402
-import lipread_app as APP  # noqa: E402
+from lipread import app as APP  # noqa: E402
 
 PAD = 4
 FRONT = "--front" in sys.argv
@@ -52,7 +52,7 @@ def main():
     out_path, conds = sys.argv[1], [tuple(int(v) for v in c.split(",")) for c in sys.argv[2].split()]
     threads = int(sys.argv[sys.argv.index("--threads") + 1]) if "--threads" in sys.argv else 2
     torch.set_num_threads(threads)
-    from recognizer import Recognizer
+    from lipread.recognizer import Recognizer
     rec = Recognizer()
     segs = json.load(open("data/bench/ww_A_test.json"))
     words = sorted({s["word"] for s in segs})

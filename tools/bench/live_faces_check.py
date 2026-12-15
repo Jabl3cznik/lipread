@@ -1,4 +1,4 @@
-"""Does finding the face while recording (lipread_app.LiveFaces) read as well as finding
+"""Does finding the face while recording (lipread.app.LiveFaces) read as well as finding
 it in the written clip afterwards (the reader's own way)?
 
   python tools/bench/live_faces_check.py
@@ -23,10 +23,10 @@ os.chdir(ROOT)
 import torch  # noqa: E402
 from lib import norm, edit_distance  # noqa: E402
 import turn_face as T  # noqa: E402
-import lipread_app as APP  # noqa: E402
+from lipread import app as APP  # noqa: E402
 
 torch.set_num_threads(4)
-from recognizer import Recognizer  # noqa: E402
+from lipread.recognizer import Recognizer  # noqa: E402
 
 rec = Recognizer()
 faces = APP.LiveFaces()

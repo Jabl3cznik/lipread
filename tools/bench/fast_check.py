@@ -48,7 +48,7 @@ def clips():
 
 
 def run(tag):
-    from recognizer import Recognizer
+    from lipread.recognizer import Recognizer
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
     A, B, pairs = clips()
     rec = Recognizer()
@@ -90,7 +90,7 @@ def run(tag):
 
 def files():
     import numpy as np
-    import recognizer as R
+    from lipread import recognizer as R
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
     A, B, _ = clips()
     rec = R.Recognizer(frontalize=True)

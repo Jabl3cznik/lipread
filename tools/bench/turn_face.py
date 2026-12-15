@@ -26,13 +26,13 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, ROOT)
-from face_turn import *  # noqa: E402,F401,F403
-from face_turn import _control_points  # noqa: E402,F401
+from lipread.face_turn import *  # noqa: E402,F401,F403
+from lipread.face_turn import _control_points  # noqa: E402,F401
 
 
 def read_app_frames(path, f0=None, f1=None):
     """Video -> gray frames re-timed to 25 fps (what the app records)."""
-    import lipread_app as APP
+    from lipread import app as APP
     cap = cv2.VideoCapture(path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     frames, k = [], 0

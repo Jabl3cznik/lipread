@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "tools"))
 from eval_utils import norm as _norm, edit_distance  # noqa: E402
-from scoring import ctc_scores, template_decode  # noqa: E402,F401
+from lipread.scoring import ctc_scores, template_decode  # noqa: E402,F401
 
 # The model writes American spelling; the test sentences use British spelling.
 # A spelling difference is not a lip-reading mistake, so both are mapped to one form.
@@ -69,7 +69,7 @@ class Models:
                              0.0, ctc, lm, beam, "cpu")
             self.model = self.avsr.model
             if weights:
-                import profile_weights
+                from lipread import profile_weights
                 profile_weights.load_into(self.model, weights)
             self.model.eval()
             self.token_list = self.avsr.token_list

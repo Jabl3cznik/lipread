@@ -23,7 +23,7 @@ from lib import norm, edit_distance  # noqa: E402
 
 def main():
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
-    from recognizer import Recognizer
+    from lipread.recognizer import Recognizer
     ids = [l.strip() for l in open("data/bench/A_test.ids") if l.strip()]
     ref = {c: open(f"data/ds/webcam/{c}.txt", encoding="utf-8").read().strip() for c in ids}
     seen, first, second = set(), [], []

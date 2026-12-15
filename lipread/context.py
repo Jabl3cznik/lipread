@@ -12,14 +12,14 @@ The guesses are scored as the next line of a short transcript:
     Other person: How are you feeling today?
     Me: I am not feeling well.
 
-(tools/bench/context_test.py measures this; README, "Context: what was said before".)
+(tools/bench/context_test.py measures this; docs/benchmarks.md, "Context: what was said before".)
 """
 import os
 import threading
 import time
 
 OWN, PARTNER = "Me", "Other person"
-# the app's defaults (chosen with tools/bench/context_test.py; README, "Context: what was said before")
+# the app's defaults (chosen with tools/bench/context_test.py; docs/benchmarks.md, "Context: what was said before")
 MODEL = "Qwen/Qwen2.5-1.5B"
 INT8 = None                 # 8-bit Linear layers (3.6 instead of 6.3 GB, 0.8 instead of 1.2 s, ~0.5 points
                             # more words wrong); None: only on computers with less than BIG_RAM

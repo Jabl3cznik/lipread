@@ -31,7 +31,7 @@ def resample(video, f):
 
 def main():
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
-    from recognizer import Recognizer
+    from lipread.recognizer import Recognizer
     factors = [float(x) for x in sys.argv[sys.argv.index("--factors") + 1].split()] \
         if "--factors" in sys.argv else [0.8, 0.9, 1.0, 1.1, 1.25]
     files = sys.argv[sys.argv.index("--ids") + 1:] if "--ids" in sys.argv else ["A_test.ids", "B_test.ids"]

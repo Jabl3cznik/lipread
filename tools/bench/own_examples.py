@@ -24,7 +24,7 @@ import torch
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import angle_library as AL  # noqa: E402  (chdirs to the repo)
-import lipread_app as APP  # noqa: E402
+from lipread import app as APP  # noqa: E402
 
 CACHE = "data/cache/own_ex"
 OUT = "data/bench/own_examples.json"  # (own_examples_any.json with --any-sentence)

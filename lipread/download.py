@@ -6,7 +6,8 @@ import os
 import sys
 import urllib.request
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+from lipread import ROOT
+
 BASE = "https://huggingface.co/Amanvir"
 FILES = [
     # (repo, file, destination folder, sha256 or None)
@@ -88,7 +89,7 @@ def download(url, dest, want):
 
 def main():
     for repo, name, folder, want in FILES:
-        folder = os.path.join(HERE, folder)
+        folder = os.path.join(ROOT, folder)
         os.makedirs(folder, exist_ok=True)
         dest = os.path.join(folder, name)
         want = want or config_digest(repo, name)

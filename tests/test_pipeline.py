@@ -7,10 +7,10 @@ import mediapipe as mp
 import numpy as np
 import torch
 
-import profile_weights
-from pipelines.pipeline import InferencePipeline
-from scoring import parse_template
-from recognizer import Recognizer
+from lipread import profile_weights
+from lipread.recognizer import Recognizer
+from lipread.scoring import parse_template
+from pipelines.pipeline import InferencePipeline  # noqa: F401 (checks the vendored pipeline imports)
 
 
 class PipelineTests(unittest.TestCase):

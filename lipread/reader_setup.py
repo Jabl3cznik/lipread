@@ -1,14 +1,13 @@
 import os
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SPELLING = os.path.join(HERE, "spelling.txt")
+SPELLING = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resources", "spelling.txt")
 
 
 def make_recognizer(args, phrases=True):
     """Lip reader for this user: their tuned model, phrasebook and contacts if they exist."""
     import glob
-    import enrollment
-    from recognizer import Recognizer
+    from lipread import enrollment
+    from lipread.recognizer import Recognizer
     prof = enrollment.profile_dir(args.user)
     personal = os.path.join(prof, "model.pth")
     # tools/personalize.py auto saves a blend with the original model (best for dictation) and the
@@ -65,7 +64,7 @@ def make_recognizer(args, phrases=True):
 
 def warn_look_alikes(prof, list_path):
     """With a sound library from the setup: name the list words that look most alike for this person."""
-    import sound_library
+    from lipread import sound_library
     lib = sound_library.load(prof)
     if lib is None:
         return
@@ -79,8 +78,8 @@ def warn_look_alikes(prof, list_path):
 
 def build_library(user, rec):
     """The sound library: a picture and a fingerprint of every sound as this person makes it."""
-    import enrollment
-    import sound_library
+    from lipread import enrollment
+    from lipread import sound_library
     print("Building your sound library (how each sound looks when you speak)...")
     try:
         print("\n" + sound_library.build_for_profile(enrollment.profile_dir(user), rec) + "\n")

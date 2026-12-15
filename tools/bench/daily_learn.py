@@ -26,8 +26,8 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
-import lipread_app as APP  # noqa: E402
-import enrollment  # noqa: E402
+from lipread import app as APP  # noqa: E402
+from lipread import enrollment  # noqa: E402
 import angle_library as AL  # noqa: E402
 from replay import to_app_clip  # noqa: E402
 
@@ -50,7 +50,7 @@ def clip_path(cid):
 
 
 def cmd_label():
-    from recognizer import UNSURE
+    from lipread.recognizer import UNSURE
     rec = APP.make_recognizer(AL.args_for(SETUP))
     labels = json.load(open(LABELS)) if os.path.exists(LABELS) else {}
     for cid in daily_ids():
@@ -70,7 +70,7 @@ def cmd_label():
 
 
 def cmd_tune(arm):
-    from recognizer import UNSURE
+    from lipread.recognizer import UNSURE
     labels = json.load(open(LABELS))
     name = f"dailyA_{arm}"
     prof = enrollment.profile_dir(name)

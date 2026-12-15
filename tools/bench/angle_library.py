@@ -36,8 +36,8 @@ os.chdir(ROOT)
 import torch  # noqa: E402
 from lib import norm, edit_distance  # noqa: E402
 import turn_face as T  # noqa: E402
-import lipread_app as APP  # noqa: E402
-import enrollment  # noqa: E402
+from lipread import app as APP  # noqa: E402
+from lipread import enrollment  # noqa: E402
 
 PAD = 4  # frames around a cut word, as in the word tests
 PERSONS = {
@@ -171,7 +171,7 @@ def args_for(name, word_list=None):
 
 def cmd_read(out_path, person, y, p, arm, profile=None):
     """profile: read with this profile instead of the one the arm names (other tests)."""
-    from recognizer import Recognizer
+    from lipread.recognizer import Recognizer
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
     key = f"{arm}|{y},{p}|{person}"
     res = json.load(open(out_path)) if os.path.exists(out_path) else {}

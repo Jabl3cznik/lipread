@@ -20,7 +20,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
 from lib import Models, video_input, ctc_scores  # noqa: E402
-import sound_library as SL  # noqa: E402
+from lipread import sound_library as SL  # noqa: E402
 from library_test import confusions  # noqa: E402
 
 

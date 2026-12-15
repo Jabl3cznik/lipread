@@ -76,7 +76,7 @@ def load_lm(path):
 
 
 def cmd_score(path, out, nbests):
-    import scoring
+    from lipread import scoring
     import tune_lm
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 2)))
     tok = tune_lm.make_tokenizer("benchmarks/spm/unigram5000.model")

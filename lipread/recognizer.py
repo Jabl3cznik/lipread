@@ -1,6 +1,6 @@
 """Turns video clips into text. Used by the app, the setup report and tests.
 
-Options (all measured in tests, see README):
+Options (all measured in tests, see docs/benchmarks.md):
   weights   - a personal model made by tools/personalize.py
   fast      - smaller beam search: ~2.7x faster, ~2 points less accurate
   mirror    - also read the mirrored video and average (no clear gain in tests)
@@ -32,7 +32,7 @@ import threading
 
 import torch
 
-import scoring
+from lipread import scoring
 
 MODEL_CONFIG = os.path.join("configs", "LRS3_V_WER19.1.ini")
 LM = ("benchmarks/LRS3/language_models/lm_en_subword/model.pth",
@@ -103,7 +103,7 @@ class Recognizer:
         self.avsr = self.pipe.model
         self.model = self.avsr.model
         if weights:
-            import profile_weights
+            from lipread import profile_weights
             profile_weights.load_into(self.model, weights)  # changed tensors only, or a full model
             print(f"Using personal model: {weights}")
         self.model.eval()
@@ -124,7 +124,7 @@ class Recognizer:
                 if m is not None:
                     q(m)
         # faster search, same results (fast_decoding.py; LIPREAD_FAST=0 turns it off)
-        import fast_decoding
+        from lipread import fast_decoding
         self.fast = fast_decoding.install(self.model.decoder, self.avsr.beam_search, nbest=40)
         self.eos = self.model.odim - 1
         self.mirror = mirror
@@ -165,7 +165,7 @@ class Recognizer:
         if self._tok is None:
             import sentencepiece as spm
             if not os.path.exists(SPM):
-                raise SystemExit("This feature needs the tokenizer. Run:  python download_models.py")
+                raise SystemExit("This feature needs the tokenizer. Run:  python -m lipread.download")
             sp = spm.SentencePieceProcessor(model_file=SPM)
             idx = {u: i for i, u in enumerate(self.avsr.token_list)}
             self._tok = lambda t: [idx[p] for p in sp.encode(re.sub(r"[^A-Z0-9' ]+", " ", t.upper()).strip(),
@@ -593,7 +593,7 @@ class Recognizer:
                 beam_size=beam or bs.beam_size, vocab_size=bs.n_vocab, weights=weights, scorers=scorers,
                 sos=bs.sos, eos=bs.eos, token_list=bs.token_list, pre_beam_score_key="full").eval()
             if self.fast:
-                import fast_decoding
+                from lipread import fast_decoding
                 fast_decoding.exact_stop(self._letters_search, nbest=40)
                 fast_decoding.vectorize(self._letters_search)
         self._letters.set(letters)
@@ -623,7 +623,7 @@ class Recognizer:
         """Re-rank the best `top` free guesses by how well they follow what was said before:
         + weight * log P(guess | context) + words * number of words (context.Context /
         context.Scorer). need_partner: only once the other person has said something (your own
-        sentences and the topic alone gave no gain; README, "Context: what was said before")."""
+        sentences and the topic alone gave no gain; docs/benchmarks.md, "Context: what was said before")."""
         self.context, self.ctx_scorer = context, scorer
         self.ctx_weight, self.ctx_words, self.ctx_top, self.ctx_need_partner = weight, words, top, need_partner
 
@@ -812,7 +812,7 @@ def turn_angle(meshes):
     """How far the face is turned (yaw, degrees, 0 = facing the camera) from face-mesh points
     of some frames (face_turn.landmarks; None where no face), or None without any face."""
     import numpy as np
-    import face_turn
+    from lipread import face_turn
     lms = [m for m in meshes if m is not None]
     if not lms:
         return None
@@ -827,8 +827,7 @@ def to_front(path, frames=None):
     frames: the clip already decoded (read_frames), to save decoding it again.
     Returns (path to read, temporary file or None, yaw in degrees)."""
     import cv2
-    import numpy as np
-    import face_turn
+    from lipread import face_turn
     if frames is not None:
         frames = [cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) for img in frames]
     else:

@@ -1,4 +1,4 @@
-"""Does what was said before help the lip reader guess? (README, "Context: what was said before")
+"""Does what was said before help the lip reader guess? (docs/benchmarks.md, "Context: what was said before")
 
   python tools/bench/context_test.py contexts             # build every clip's contexts
   python tools/bench/context_test.py topics [--model M]   # a topic per sentence (zero-shot)
@@ -52,7 +52,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 from lib import norm, edit_distance  # noqa: E402
-import context as C  # noqa: E402
+from lipread import context as C  # noqa: E402
 
 NBEST = "data/bench/nbest_webcam_base.json"
 OUT = "data/bench/context"

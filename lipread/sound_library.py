@@ -9,19 +9,19 @@ and for each sound the library keeps
 From the fingerprints it lists which sounds look alike for this person, and can
 warn when two words of a --list look alike for them.
 
-  python sound_library.py <profile_dir> [--weights model.pth]
+  python -m lipread.sound_library <profile_dir> [--weights model.pth]
 writes library.pt, library.png (picture of every sound) and library.txt. The app
 does this by itself when the setup is finished.
 """
 import os
 import re
-import sys
 
 import numpy as np
 import torch
 from torchaudio.functional import forced_align, merge_tokens
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+from lipread import ROOT
+
 PHONES = ("AA AE AH AO AW AY B CH D DH EH ER EY F G HH IH IY JH K L M N NG OW OY P R S SH T TH UH UW V W Y Z ZH").split()
 _CMU = None
 
@@ -318,8 +318,8 @@ def main():
     ap.add_argument("profile")
     ap.add_argument("--weights")
     a = ap.parse_args()
-    os.chdir(HERE)
-    from recognizer import Recognizer
+    os.chdir(ROOT)
+    from lipread.recognizer import Recognizer
     print(build_for_profile(os.path.abspath(a.profile), Recognizer(weights=a.weights)))
 
 

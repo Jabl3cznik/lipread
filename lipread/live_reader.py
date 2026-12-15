@@ -6,7 +6,7 @@ frames, before the conformer and the sentence search: about 1 s of a 1.7-2.2 s r
 None of that needs the whole clip:
 
 * The clip's frames at 25 fps are picked from the camera's frames by time
-  (lipread_app.retime_to_fps); the pick of a frame never changes once later frames exist.
+  (lipread.recording.retime_to_fps); the pick of a frame never changes once later frames exist.
 * The mouth crop of frame k uses the face points of frames k-6 .. k+6 (smoothed), with
   missing points filled in between found ones: it is final once a face was found in a frame
   at k+6 or later.
@@ -36,7 +36,7 @@ POLL = 0.05          # seconds between looks at new frames
 
 
 def pick_frames(stamps, fps=25.0):
-    """lipread_app.retime_to_fps on timestamps only: index of the camera frame used for
+    """lipread.recording.retime_to_fps on timestamps only: index of the camera frame used for
     each output frame."""
     if len(stamps) < 2:
         return list(range(len(stamps)))

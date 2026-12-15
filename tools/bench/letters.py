@@ -81,8 +81,8 @@ def index():
 # -- cut -----------------------------------------------------------------------------
 def cmd_cut():
     import cv2
-    import lipread_app as APP
-    from recognizer import read_frames
+    from lipread import app as APP
+    from lipread.recognizer import read_frames
     rows = []
     for spk in SPEAKERS:
         vdir = os.path.join(GRID, "videos_25fps_mpg", spk)
@@ -169,9 +169,9 @@ def clip_path(angle, r):
 
 def cmd_render(angle, with_setup, speakers):
     import cv2
-    import lipread_app as APP
-    import face_turn
-    from recognizer import read_frames
+    from lipread import app as APP
+    from lipread import face_turn
+    from lipread.recognizer import read_frames
     y, p = (float(x) for x in angle.split(","))
     rows = [r for r in index() if r["spk"] in speakers and (r["split"] == "test" or (with_setup and r["split"] == "setup"))]
     rows = first_setup(rows, setup_per())
@@ -197,7 +197,7 @@ def cmd_render(angle, with_setup, speakers):
 
 # -- read ----------------------------------------------------------------------------
 def recognizer_for(model):
-    from recognizer import Recognizer
+    from lipread.recognizer import Recognizer
     weights = None if model == "base" else model.split(":", 1)[1]
     return Recognizer(weights=weights, frontalize=True)
 
@@ -207,7 +207,7 @@ def model_tag(model):
 
 
 def cmd_read(model, angle, what, speakers):
-    import recognizer as R
+    from lipread import recognizer as R
     torch.set_num_threads(int(os.environ.get("BENCH_THREADS", 4)))
     rec = recognizer_for(model)
     toks = [rec.tok(f) for f in ALL_FORMS]
@@ -316,7 +316,7 @@ _DTW = {}
 
 def dtw(q, x):
     """q, x: cached clips (dicts); distances memoised (several arms use the same pairs)."""
-    import scoring
+    from lipread import scoring
     k = (q["key"], x["key"])
     if k not in _DTW:
         _DTW[k] = scoring.dtw_distance(q["np"], x["np"])

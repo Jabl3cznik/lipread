@@ -47,7 +47,7 @@ def init(args):
     _pipe = InferencePipeline("configs/LRS3_V_WER19.1.ini", detector="mediapipe", face_track=True,
                               device=torch.device("cpu"))
     if args.weights:
-        import profile_weights
+        from lipread import profile_weights
         profile_weights.load_into(_pipe.model.model, args.weights)
     _pipe.model.model.eval()
     _args = args
