@@ -4,7 +4,25 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    groups:
+      # torch, torchvision and torchaudio are released together and must move together.
+      pytorch:
+        patterns: ["torch", "torchvision", "torchaudio"]
+    ignore:
+      # Pinned on purpose (see requirements.txt): major releases removed APIs the
+      # recognition pipeline uses. Upgrade these by hand and re-run the benchmarks.
+      - dependency-name: "mediapipe"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "numpy"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "opencv-contrib-python"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "av"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

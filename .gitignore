@@ -1,36 +1,33 @@
-# OS / editor
-.DS_Store
-Thumbs.db
-.vscode/
-.idea/
-*.swp
-
 # Python
 __pycache__/
 *.py[cod]
+*.egg-info/
+build/
+dist/
 .venv/
 venv/
 .env
-*.egg-info/
 .pytest_cache/
+.ruff_cache/
 .ipynb_checkpoints/
 
-# Node
-node_modules/
-dist/
-build/
+# Editors and operating systems
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
 
-# Data / models (keep large files out of git)
+# Downloaded model files (python -m lipread.download)
+/benchmarks/
+
+# Personal data: profiles, recordings, caches and benchmark clips
 /data/
 *.mp4
 *.avi
+
+# Model weights
 *.pt
 *.pth
 *.ckpt
 *.onnx
-
-# Claude Code local settings
-.claude/settings.local.json
-
-# Lip-reading model files (downloaded by download_models.py)
-benchmarks/

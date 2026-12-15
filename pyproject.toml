@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lipread"
+description = "Silent dictation: type English by mouthing words to a webcam."
+readme = "README.md"
+requires-python = "==3.12.*"
+authors = [{ name = "Lipread contributors" }]
+keywords = ["lip reading", "visual speech recognition", "accessibility", "dictation", "aac"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: Science/Research",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Adaptive Technologies",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+]
+# Original Lipread code has no license grant yet: see NOTICE.md.
+dynamic = ["version", "dependencies", "optional-dependencies"]
+
+[project.urls]
+Homepage = "https://github.com/Jabl3cznik/lipread"
+Documentation = "https://github.com/Jabl3cznik/lipread/tree/main/docs"
+Issues = "https://github.com/Jabl3cznik/lipread/issues"
+Changelog = "https://github.com/Jabl3cznik/lipread/blob/main/CHANGELOG.md"
+
+[project.scripts]
+lipread = "lipread.app:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "lipread.__version__" }
+# requirements.txt stays the single source of pinned versions; the Windows installer reads it too.
+dependencies = { file = ["requirements.txt"] }
+optional-dependencies.listen = { file = ["requirements-listen.txt"] }
+
+[tool.setuptools.packages.find]
+include = ["lipread*", "espnet*", "pipelines*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+lipread = ["resources/*.txt"]
+pipelines = ["detectors/*/*.npy", "tokens/*.txt"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+# Vendored upstream code (ESPnet, Auto-AVSR / Chaplin pipelines) keeps its original style.
+extend-exclude = ["espnet", "pipelines"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+# The numeric code favors compact expressions: short lambdas, `l` for list items, `a; b`.
+ignore = ["E702", "E731", "E741"]
+
+[tool.ruff.lint.per-file-ignores]
+# Optimization switches are read from the environment before the ESPnet imports.
+"lipread/fast_search.py" = ["E402"]
+# Research scripts: compact, single-use code. Syntax errors and undefined names are still errors.
+"tools/**" = ["E401", "E402", "E701", "F401", "F405", "F841"]
