@@ -7,6 +7,9 @@ def build_parser(description):
     ap.add_argument("--again-key", default="<f10>",
                     help="record another take of the last utterance; all takes are read together and the "
                          "typed text is replaced (default F10; empty to turn off)")
+    ap.add_argument("--review", action="store_true",
+                    help="preview dictation before typing (F4 next guess, F5 discard, F6 type, "
+                         "F10 retry before accepting). Disables spelling and first-letter hints.")
     ap.add_argument("--camera", type=int, default=0, help="camera number if you have more than one")
     ap.add_argument("--cleanup", action="store_true",
                     help="let an Ollama AI model fix the text (off by default: in tests it did not improve accuracy)")

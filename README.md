@@ -23,6 +23,8 @@ Use a 64-bit Windows PC with a webcam, App Installer (winget) and internet acces
 | F7 | Toggle spelling mode for one letter per take |
 | Q | Quit with the camera window focused |
 
+**Prefer to check each guess first?** Run `START.bat --review --skip-setup`. Record with F9. Use F4 to see another guess, F10 to retry, or F5 to discard. Focus the destination and press F6 to type. [Review controls and privacy](docs/guide.md#review-before-typing).
+
 If setup fails, see [troubleshooting](docs/guide.md#troubleshooting). For personal training, microphone context, phrasebooks and all command options, open the [user guide](docs/guide.md).
 
 ## Privacy and upgrades

@@ -10,6 +10,19 @@ Run commands from the repository root in Command Prompt. See [privacy and licens
    It downloads about 3 GB, so it takes 15-30 minutes.
 3. When it says **Done**, double-click **Start Lipread** on your Desktop.
 
+## Review before typing
+
+Run `START.bat --review --skip-setup` to try this in a blank editor. Omit `--skip-setup` for personal setup. Keep the camera window visible beside the editor.
+
+1. Press **F9**, mouth a sentence, and press **F9** again. The camera panel shows one draft and the number of choices. “Check wording” means the reader is uncertain.
+2. **F4** cycles through distinct guesses. **F10** starts and finishes another take of the same words. If the retry is empty, the last draft stays available.
+3. **F5** discards the draft. To keep it, focus the destination and press **F6** once. Lipread types the selected text and a space wherever the cursor is. Wait for confirmation before moving the cursor.
+4. Start the next sentence with **F9**. While a draft is pending, F9 cannot overwrite it. Closing the session drops an unaccepted draft.
+
+Review mode works with webcam dictation and word lists. F7 spelling and F8 first-letter editing require ordinary mode. F10 works only before acceptance in review mode. Reserve F4 through F6 for review. On Windows Lipread consumes those unmodified shortcuts while a draft is pending. Other platforms may also pass them to the focused application.
+
+Preview text appears on screen and the first guess appears in the console. With `--learn`, only accepted text is learned. With `--daily`, only the final accepted take and selected wording are kept, even for an uncertain guess. List mode keeps no daily clips. Optional `--cleanup` processes the first guess before preview. It may send that text to your configured Ollama endpoint even if you later discard it.
+
 ## Use
 
 1. Wait for the camera window. The text at the top must say **Ready** (green).
@@ -82,6 +95,7 @@ typed). Options, added after `lipread_app.py` (or after `START.bat`):
 | Option | What it does |
 |---|---|
 | `--hotkey "<alt>"` | use another hotkey |
+| `--review` | check each webcam result before typing it |
 | `--fast` | about 2.7x quicker, slightly less accurate |
 | `--full-precision` | do not use the 8-bit model (1.6x slower, same accuracy in tests) |
 | `--no-live-faces` | find the face after recording instead of during it (for very slow computers) |
@@ -263,6 +277,8 @@ Tuning the model on your own recordings is the biggest accuracy gain we found
 3. **Use** it: `START.bat --weights data\my_model.pth`
 
 ## Troubleshooting
+
+If the camera returns no frames for five seconds, Lipread ends the session. Reconnect the webcam, close any other app using it and start Lipread again.
 
 - **No winget or uv** — install or update Microsoft's App Installer, reopen Command Prompt and run `INSTALL.bat` again. If a previous environment uses another Python version, move the local `.venv` aside first.
 - **Model download fails** — check HTTPS access to Hugging Face, its download hosts and raw.githubusercontent.com. Retry the installer. If verification keeps failing, report the filename and error without private paths. Do not edit the checksums.

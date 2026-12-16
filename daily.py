@@ -27,7 +27,8 @@ def rows(user):
     p = os.path.join(folder(user), "daily.tsv")
     if not os.path.exists(p):
         return []
-    return [tuple(l.rstrip("\n").split("\t")[:4]) for l in open(p, encoding="utf-8") if l.strip()]
+    with open(p, encoding="utf-8") as manifest:
+        return [tuple(line.rstrip("\n").split("\t")[:4]) for line in manifest if line.strip()]
 
 
 def mark_tuned(user):
@@ -72,6 +73,12 @@ class DailyClips:
         if confidence is not None and confidence < self.unsure:
             self.pending["how"] = "unsure"
         return kept
+
+    def reviewed(self, path, text):
+        """Keep only the final take and the wording explicitly accepted by the user."""
+        self.reading(path, text, None)
+        self.pending["how"] = "reviewed"
+        return self.finish()
 
     def letters(self, text):
         """The pending utterance was read again with the first letters (F8)."""

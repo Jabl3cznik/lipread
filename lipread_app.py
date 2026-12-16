@@ -30,6 +30,7 @@ import cv2
 import numpy as np
 
 from app_config import build_parser
+from review import Draft
 from recording import MIN_SECONDS, MODEL_FPS, retime_to_fps, write_clip
 from reader_setup import make_recognizer, build_library
 from text_output import Cleanup, tidy
@@ -337,7 +338,14 @@ class App:
         self.jobs = queue.Queue()
         self.busy = 0
         self.worker = threading.Thread(target=self._worker, daemon=True)
+        self.draft = None
         keys = {args.hotkey: self.toggle}
+        listener_options = {}
+        if args.review and os.name == "nt":
+            self.review_keys_down = set()
+            listener_options["win32_event_filter"] = self._review_key
+        elif args.review:
+            keys.update({"<f4>": self.next_choice, "<f5>": self.discard, "<f6>": self.accept})
         if args.again_key and not args.record:
             keys[args.again_key] = self.toggle_again
         # F8: type the first letter of each word as a hint for the last reading
@@ -348,25 +356,84 @@ class App:
             import daily
             from recognizer import UNSURE
             self.daily = daily.DailyClips(args.user, UNSURE)
-        if getattr(args, "letters_key", None) and not args.record and not args.list:
+        if not args.review and getattr(args, "letters_key", None) and not args.record and not args.list:
             keys[args.letters_key] = self.toggle_letters
         # F7: spelling - one letter per recording, typed with no space (spelling.txt)
         self.spelling, self.spelled, self.last_spelled = False, "", ""
-        if getattr(args, "spell_key", None) and not args.record and not args.list and self.rec.spelling:
+        if not args.review and getattr(args, "spell_key", None) and not args.record and not args.list and self.rec.spelling:
             keys[args.spell_key] = self.toggle_spell
-        self.hotkey = keyboard.GlobalHotKeys(keys)
+        self.hotkey = keyboard.GlobalHotKeys(keys, **listener_options)
         self.context, self.listener = setup_context(args, self.rec)
 
     def say(self, text, seconds=2.5):
         print(text)
         self.message, self.message_until = text, time.time() + seconds
 
+    def _review_key(self, msg, data):
+        # Plain F5 refreshes a browser and F6 can move focus to its address bar.
+        # Consume just the review keystrokes, including repeats and key-up.
+        key = data.vkCode
+        if key not in (0x73, 0x74, 0x75) or data.flags & 0x10:  # injected
+            return
+        if key in self.review_keys_down:
+            if msg in (0x101, 0x105):  # WM_KEYUP, WM_SYSKEYUP
+                self.review_keys_down.remove(key)
+            self.hotkey.suppress_event()
+            return
+        if msg != 0x100 or not self.draft:  # WM_KEYDOWN
+            return
+        import ctypes
+        if any(ctypes.windll.user32.GetAsyncKeyState(k) & 0x8000
+               for k in (0x10, 0x11, 0x12, 0x5B, 0x5C)):  # Shift, Ctrl, Alt, Win
+            return
+        self.review_keys_down.add(key)
+        (self.next_choice, self.discard, self.accept)[key - 0x73]()
+        self.hotkey.suppress_event()
+
+    def next_choice(self):
+        if self.draft and not self.busy and not self.recording:
+            self.draft = self.draft.next()
+
+    def discard(self):
+        if self.draft and not self.busy and not self.recording:
+            self.busy += 1
+            draft, self.draft = self.draft, None
+            self.jobs.put(("discard", draft, None))
+
+    def accept(self):
+        if self.draft and not self.busy and not self.recording:
+            self.busy += 1
+            draft, self.draft = self.draft, None
+            self.jobs.put(("accept", draft, None))
+
+    def _resolve(self, action, draft):
+        try:
+            if action == "discard":
+                self.say("Discarded. Ready for another take.")
+                return
+            text = draft.text
+            self.keyboard.type(text + " ")
+            self.say("Typed. Ready for another take.")
+            if self.context:
+                import context as CX
+                self.context.add(CX.OWN, text)
+            if self.args.learn:
+                self.rec.learn(text)
+            if draft.clip:
+                self._daily_hint(self.daily.reviewed(draft.clip, text))
+        finally:
+            if draft.clip and os.path.exists(draft.clip):
+                os.remove(draft.clip)
+
     def toggle_again(self):
         """F10: record another take of the last utterance (or stop that recording)."""
         if self.enroll:
             return
         if not self.recording:
-            if not (self.spelled if self.spelling else self.last_typed):
+            if self.args.review and self.busy:
+                return
+            previous = self.spelled if self.spelling else self.last_typed
+            if not (self.draft if self.args.review else previous):
                 self.say("Nothing to repeat yet - use F9 first.")
                 return
             self.again_take = True
@@ -440,6 +507,9 @@ class App:
         again = again and bool(self.last_spelled)
         name = self.rec.spell(path, again=again, landmarks=lms, yaw=yaw)
         os.remove(path)
+        if not name or not name.strip():
+            self.say("No letter detected. Try again.")
+            return
         if again:  # replace the last letter
             self._remove(len(self.last_spelled))
             self.spelled = self.spelled[:-len(self.last_spelled)]
@@ -465,6 +535,10 @@ class App:
             self._remove(typed)
             return
         text = self.cleanup(raw)
+        if not text.strip():
+            self._remove(typed)
+            self.say("No words detected. Try again.")
+            return
         print(f"LETTERS: {letters.upper()}\nTYPED: {text}   ({time.time() - t:.1f}s)\n")
         self._remove(typed + len(self.last_typed))  # the letters, then the previous reading
         self.keyboard.type(text + " ")
@@ -478,6 +552,9 @@ class App:
             self.daily.letters(text)
 
     def toggle(self):
+        if self.args.review and not self.recording:
+            if self.busy or (self.draft and not self.again_take):
+                return
         if self.enroll and not self.enroll.started:
             self.enroll.start()  # F9 on the welcome screen begins the setup
             return
@@ -553,6 +630,14 @@ class App:
             if job is None:
                 return
             frames, keys, again = job
+            if frames in ("accept", "discard"):
+                try:
+                    self._resolve(frames, keys)
+                except Exception as e:
+                    self.say(f"Review failed. Check your document. {e}")
+                finally:
+                    self.busy -= 1
+                continue
             if frames in ("spell", "spell_end"):
                 try:
                     if frames == "spell":
@@ -575,10 +660,10 @@ class App:
                 finally:
                     self.busy -= 1
                 continue
+            n += 1
+            path = os.path.join(self.tmpdir, f"clip{n}.mp4")
             try:
                 keys, live = keys
-                n += 1
-                path = os.path.join(self.tmpdir, f"clip{n}.mp4")
                 t = time.time()
                 picked = retime_to_fps([(t, i) for i, (t, _) in enumerate(frames)])
                 # face points found while recording (None: the reader finds them itself)
@@ -601,10 +686,29 @@ class App:
                 text = raw if from_book else self.cleanup(raw)
                 note = f"  [{self.rec.source}]" if from_book else ""
                 takes = f"  [{len(self.rec.takes)} takes]" if again else ""
-                print(f"RAW: {raw}\nTYPED: {text}{note}{takes}   ({time.time() - t:.1f}s)")
+                if not text.strip():
+                    self.say("No words detected. Try again.")
+                    if not again:
+                        self.last_typed = ""
+                    continue
+                label = "PREVIEW" if self.args.review else "TYPED"
+                print(f"RAW: {raw}\n{label}: {text}{note}{takes}   ({time.time() - t:.1f}s)")
                 from recognizer import UNSURE
                 conf = getattr(self.rec, "confidence", None)
-                if conf is not None and conf < UNSURE and not from_book and self.args.again_key:
+                unsure = conf is not None and conf < UNSURE and not from_book
+                if self.args.review:
+                    choices = [text]
+                    for alternative in self.rec.alternatives:
+                        option = alternative if self.args.list else tidy(alternative)
+                        if alternative != raw and option.strip() and option not in choices:
+                            choices.append(option)
+                    if self.daily and not os.path.exists(path):
+                        write_clip([frames[i][1] for i in picked], path)
+                    if self.draft and self.draft.clip:
+                        os.remove(self.draft.clip)
+                    self.draft = Draft(tuple(choices), path if self.daily else None, unsure)
+                    continue
+                if unsure and self.args.again_key:
                     key = self.args.again_key.strip("<>").upper()
                     lk = (getattr(self.args, "letters_key", "") or "").strip("<>").upper()
                     self.say(f"Not sure ({conf:.0%}) - press {key} and mouth it again"
@@ -634,11 +738,14 @@ class App:
                         write_clip([frames[i][1] for i in picked], path)
                     kept = self.daily.reading(path, text, None if from_book else conf, again=again)
                     self._daily_hint(kept)
-                elif os.path.exists(path):
-                    os.remove(path)
             except Exception as e:
-                print(f"Could not read that clip: {e}")
+                self.say(f"Could not read that clip: {e}")
             finally:
+                try:
+                    if not (self.draft and self.draft.clip == path) and os.path.exists(path):
+                        os.remove(path)
+                except OSError as e:
+                    print(f"Temporary clip cleanup failed: {e}")
                 self.busy -= 1
 
     def run_session(self):
@@ -667,18 +774,29 @@ class App:
         key_name = self.args.hotkey.strip("<>").upper()
         again_name = (self.args.again_key or "").strip("<>").upper()
         letters_name = "" if self.args.list else (getattr(self.args, "letters_key", "") or "").strip("<>").upper()
-        print(f"\nReady. Press {key_name} to start, mouth a sentence, press {key_name} again."
+        if self.args.review:
+            print(f"Ready. Use {key_name} to start and stop. F4 next guess, F5 discard, F6 type."
+                  + (f" {again_name} to retry before typing." if again_name else ""))
+            print("Focus the destination before pressing F6. Click the camera window and press Q to quit.")
+        else:
+            print(f"\nReady. Press {key_name} to start, mouth a sentence, press {key_name} again."
               + (f"\nWrong? Press {again_name}, mouth the same thing again, press {again_name}: "
                  "both takes are read together and the text is replaced." if again_name else "")
               + (f"\nStill wrong? Press {letters_name}, type the first letter of each word, press "
                  f"{letters_name}: it is read again with that hint." if letters_name else "")
               + "\nClick the camera window and press Q to quit.\n")
+        last_frame = time.monotonic()
         ok, status, i = False, "", 0
         while True:
             got, frame = cam.read()
-            if not got:
+            if not got or frame is None:
+                if time.monotonic() - last_frame >= 5:
+                    sys.exit("Camera stopped responding. Reconnect it and restart Lipread.")
+                if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q")):
+                    break
                 time.sleep(0.01)
                 continue
+            last_frame = time.monotonic()
             now = time.time()
             if i % 5 == 0:
                 ok, status = self.check(frame)
@@ -703,15 +821,18 @@ class App:
                 cv2.rectangle(view, (0, view.shape[0] - 50), (view.shape[1], view.shape[0]), (0, 0, 0), -1)
                 cv2.putText(view, line, (10, view.shape[0] - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
             enroll = self.enroll
+            draft = self.draft
             if enroll:
                 panel = enroll.lines()
                 if time.time() < self.message_until:
                     panel = [(self.message, 0.55)] + panel
                 view = draw_panel(view, panel)
+            elif draft and not self.recording and not self.busy:
+                view = draw_panel(view, draft.panel(again_name))
             elif time.time() < self.message_until:
                 view = draw_panel(view, [(self.message, 0.6)])
             heard = self.context.last_partner() if self.listener and self.context else None
-            if heard and not self.spelling and not self.sentences:
+            if heard and not draft and not self.spelling and not self.sentences:
                 cv2.putText(view, f"THEY: {heard[-60:]}".encode("ascii", "replace").decode(),
                             (10, view.shape[0] - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 255, 200), 2)
             if self.spelling:
@@ -754,7 +875,13 @@ class App:
 
 
 def main():
-    args = build_parser(__doc__).parse_args()
+    parser = build_parser(__doc__)
+    args = parser.parse_args()
+    if args.review:
+        if args.record or args.file or args.report:
+            parser.error("--review requires webcam dictation")
+        if any(key.lower() in ("<f4>", "<f5>", "<f6>") for key in (args.hotkey, args.again_key)):
+            parser.error("--review reserves F4, F5 and F6")
 
     os.chdir(HERE)
     sys.path.insert(0, HERE)
