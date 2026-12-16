@@ -7,8 +7,7 @@ These are historical author-reported measurements. The original personal clips a
 Measured in this repository's development sessions on public webcam recordings
 (`eschmechel/stormhacks-lipread-recordings` on Hugging Face, 3 sessions, 2 people),
 GRID (`bekalemu/grid-corpus-compressed`, speaker s10) and Confusable-100.
-"WER" = share of words wrong; lower is better. All tests can be re-run with the
-tools in `tools/bench/` (see "Re-running the tests" at the end of this section).
+Word error rate (WER) counts substitutions, deletions and insertions divided by the number of reference words. Lower is better. Extra words can push WER above 100%. The README reports 100% minus WER for sentences. Single-word accuracy counts exact matches. See [evaluation commands](#re-running-the-tests) for scripts and required inputs.
 
 ### What gets long statements under 5% words wrong, and single words to double
 

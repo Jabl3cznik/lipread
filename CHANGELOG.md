@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-preview.1 · Windows research preview
+
+- Added a Windows download and `REVIEW.bat` for starting review mode without a command prompt.
 
 - Added optional `--review` for choosing, retrying or discarding a draft before typing.
 - Preserved previous text on empty retries and added a five-second timeout for failed camera reads.

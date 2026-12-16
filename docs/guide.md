@@ -8,11 +8,11 @@ Run commands from the repository root in Command Prompt. See [privacy and licens
    **Download ZIP**) and unzip it, for example to `C:\Users\<you>\lipread`.
 2. Double-click **`INSTALL.bat`**. Click **Yes** if Windows asks for permission.
    It downloads about 3 GB, so it takes 15-30 minutes.
-3. When it says **Done**, double-click **Start Lipread** on your Desktop.
+3. When it says **Done**, open **REVIEW.bat** in the extracted folder to preview guesses. The **Start Lipread** desktop shortcut uses immediate typing and offers personal setup.
 
 ## Review before typing
 
-Run `START.bat --review --skip-setup` to try this in a blank editor. Omit `--skip-setup` for personal setup. Keep the camera window visible beside the editor.
+Double-click `REVIEW.bat` or run `START.bat --review --skip-setup` to try this in a blank editor. Omit `--skip-setup` for personal setup. Keep the camera window visible beside the editor.
 
 1. Press **F9**, mouth a sentence, and press **F9** again. The camera panel shows one draft and the number of choices. “Check wording” means the reader is uncertain.
 2. **F4** cycles through distinct guesses. **F10** starts and finishes another take of the same words. If the retry is empty, the last draft stays available.
