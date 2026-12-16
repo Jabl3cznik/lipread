@@ -2,17 +2,17 @@
 
 **Type English by mouthing words to your webcam.** Lipread runs on your PC. Preview what it understood, try another take, and choose what goes into your document.
 
-[![Download Windows ZIP](https://img.shields.io/badge/Download_Windows_ZIP-Review_preview-116B54?style=for-the-badge)](https://github.com/Jabl3cznik/lipread/releases/download/v0.1.0-preview.1/Lipread-Windows.zip)
+[![Download Windows ZIP](https://img.shields.io/badge/Download_Windows_ZIP-Review_preview-116B54?style=for-the-badge)](https://github.com/Jabl3cznik/lipread/archive/refs/tags/v0.1.0-preview.1.zip)
 [![Checks](https://github.com/Jabl3cznik/lipread/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/Jabl3cznik/lipread/actions/workflows/checks.yml)
 
-[Download ZIP](https://github.com/Jabl3cznik/lipread/releases/download/v0.1.0-preview.1/Lipread-Windows.zip) · [User guide](docs/guide.md) · [Troubleshooting](docs/guide.md#troubleshooting) · [Benchmarks](docs/benchmarks.md) · [Release notes](CHANGELOG.md)
+[Download ZIP](https://github.com/Jabl3cznik/lipread/archive/refs/tags/v0.1.0-preview.1.zip) · [User guide](docs/guide.md) · [Troubleshooting](docs/guide.md#troubleshooting) · [Benchmarks](docs/benchmarks.md) · [Release notes](CHANGELOG.md)
 
 > **Research preview** · English · 64-bit Windows · Webcam required · CPU supported.
 > The downloadable models are restricted to non-commercial research. Read the [terms](NOTICE.md) before installing.
 
 ## Start in Windows
 
-1. **Extract** the ZIP to a writable folder. Open the extracted **Lipread** folder.
+1. **Extract** the ZIP to a writable folder. Open the extracted folder containing `INSTALL.bat`.
 2. **Install once** by double-clicking `INSTALL.bat`. Keep the folder in place. Setup uses Windows App Installer (winget) and downloads Python 3.12, packages and model files. Allow several GB and an internet connection.
 3. **Double-click `REVIEW.bat`** for a first try without enrollment. Open a blank Notepad document next to the camera preview.
 4. When you see **Ready**, press **F9**, mouth “Can you help me please”, then press **F9** again. Check the preview. Click inside Notepad and press **F6** to type.
